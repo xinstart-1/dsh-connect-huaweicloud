@@ -7,10 +7,9 @@
  * 不变量：只请求 STATUS_PATH 与 ACTION_PATH；轮询与登录探测都可取消；字段名以
  * `src/types.ts` 的 `StatusSnapshot` 为准，写错不会报错、只会静默显示空白。
  *
- * 版式跟随 DSH 设置面板的既有语言（参考 dsh-connect-workbuddy 的 settings.section
- * 实现）：顶部一块自报家门（图标 + 标题 + 一句简介），下面按「分组标题 + 设置行」
- * 排；每行左侧是标题与说明、右侧是控件，行间用 1px 细线分隔。**不用卡片包起来**——
- * 这一页本身就是面板内容，再套一层边框会让它看起来像别人列表里的一行。
+ * 版式按 WorkBuddy 桌面应用的设置窗口重排：页头（图标 + 标题 + 简介 + 下分隔线），
+ * 其下每类设置是「一行小标题 + 一张圆角卡片」，卡片内每行左标签、右控件，行间 1px
+ * 分隔线。布尔项用胶囊开关，列表项的勾选用勾选框。
  */
 
 (function bootstrapHuaweicloudClient() {
@@ -24,83 +23,103 @@
   var LOGIN_POLL_MS = 1500;
 
   /**
-   * 版式规格照抄 dsh-connect-workbuddy 的设置页（`settings.section`）：
+   * 版式：左侧板块导航 + 右侧内容，取的是宿主设置窗口自己的切换视图（用户截图）。
    *
-   * - 整页竖排 18px；一组设置内部 14px；组与组之间就是这 18px。
-   * - **没有分隔线**。WorkBuddy 明确不用 divider，间距本身就是分隔；加了线反而
-   *   会把它切成一张张卡片，偏离面板本身的样式。
-   * - **勾选框在左、文字紧跟**，不是「标签左、控件右」的两端对齐。这个方向是
-   *   WorkBuddy 的硬规则：控件推到最右边，用户看不出它是勾给谁的。
-   * - 主标签 `--dsw-alias-label-primary` + 500 字重；说明文字 12/17 且 tertiary。
-   * - 主标签与说明之间 3px；勾选框与文字之间 10px。
+   * 骨架：
+   *
+   * - 页头占满整行（图标 + 标题 + 一句状态摘要），下方一条 1px 分隔线，不套卡片；
+   * - 分隔线下面是两栏：左边一条竖排板块导航，右边只渲染当前板块；
+   * - 导航是一块 10px 圆角的浅色底，选中项用 `bg-layer-1` 抬起来（明主题即纯白），
+   *   未选中项只有文字；键盘 ← → ↑ ↓ / Home / End 可切换；
+   * - 当前板块 = 一行标题 + 一张卡片；卡片 10px 圆角、1px 描边，底色比页面深一档；
+   * - 卡片内每行「左标签、右控件」两端对齐，行间 1px 分隔线只在卡片内部；
+   * - 布尔项是胶囊开关，列表项的「选哪些」仍是勾选框——两者语义不同，不混用。
+   *
+   * 取色只用别名词汇，不写字面色值。几处容易踩坑的地方记在这里：
+   *
+   * - 宿主明主题下 `bg-layer-1/2/3` **取值相同（都是纯白）**，拿 `bg-layer-2`
+   *   当卡片底色会得到「白底白卡」，只剩描边。所以卡片与导航底色用
+   *   `bg-multi-select`（明 #f5f6f7 / 暗 #2c2c2e），靠它把选中项衬出来。
+   * - 开关滑块用 `switch-thumb`：它是壳层唯一为「滑块」准备的颜色，明主题白、
+   *   暗主题灰，恰好与 `brand-primary`（明近黑 / 暗近白）的轨道互为正反色。
+   * - 「已连接」的那个绿点用 `state-success-primary`，动作失败的提示用
+   *   `state-error-primary`，都不自己调颜色。
    */
+
   var CSS = [
-    '.dshc-root{display:flex;flex-direction:column;gap:14px;min-width:0;font-size:13px;line-height:18px;color:var(--dsw-alias-label-primary)}',
+    '.dshc-root{display:flex;flex-direction:column;gap:18px;min-width:0;font-size:13px;line-height:18px;color:var(--dsw-alias-label-primary)}',
     '.dshc-root *{box-sizing:border-box}',
 
-    /* 页头：28px 图标与标题同排，简介独占一行，自带一层底色。
-       不做 20px 大标题——宿主设置面板已经有一层标题栏，这里再放大标题会重复。 */
-    '.dshc-head{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:10px;row-gap:2px;align-items:center;padding:10px 12px;border-radius:12px;background:var(--dsw-alias-bg-layer-1)}',
-    '.dshc-head-icon{grid-row:1;display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:6px;color:var(--dsw-alias-label-secondary)}',
-    '.dshc-title{margin:0;font-size:15px;line-height:22px;font-weight:600;grid-row:1;min-width:0;display:flex;align-items:center;gap:8px}',
+    /* 页头：图标 + 标题（含版本号）+ 状态摘要，底下一条分隔线。 */
+    '.dshc-head{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:10px;row-gap:2px;align-items:center;padding-bottom:20px;border-bottom:1px solid var(--dsw-alias-border-l1)}',
+    '.dshc-head-icon{grid-row:1;display:flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:9px;background:var(--dsw-alias-bg-multi-select);color:var(--dsw-alias-label-secondary)}',
+    '.dshc-title{margin:0;font-size:17px;line-height:24px;font-weight:600;grid-row:1;min-width:0;display:flex;align-items:center;gap:8px}',
     '.dshc-version{font-size:11px;line-height:18px;font-weight:400;color:var(--dsw-alias-label-tertiary)}',
-    '.dshc-desc{grid-column:1/-1;margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
+    '.dshc-desc{grid-column:1/-1;margin:6px 0 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
 
-    /* 一组设置：内部 14px 竖排。
-       组标题的规格取自 WorkBuddy 自己的标题类（`.dsm-workbuddy-models-title`：
-       14px / 20px / 600），不是自创字号。WorkBuddy 的设置页是一张平铺的偏好
-       列表，没有分组；这一页有五类互不相干的内容（客户端/登录/账号/池/其它），
-       平铺会糊成一片，所以借它自己的标题语汇分层。 */
-    '.dshc-group{display:flex;flex-direction:column;gap:14px;min-width:0}',
-    '.dshc-group+.dshc-group{margin-top:6px}',
-    '.dshc-group-title{margin:0;font-size:14px;line-height:20px;font-weight:600;color:var(--dsw-alias-label-primary)}',
+    /* 两栏：104px 竖排导航 + 右侧内容；容器更窄时内容整块换行到导航下方。 */
+    '.dshc-body{display:flex;flex-wrap:wrap;align-items:flex-start;gap:16px;min-width:0}',
+    '.dshc-nav{flex:0 0 104px;display:flex;flex-direction:column;gap:1px;padding:5px;border-radius:10px;background:var(--dsw-alias-bg-multi-select)}',
+    '.dshc-nav-item{display:flex;align-items:center;height:30px;padding:0 9px;border:0;border-radius:7px;background:transparent;font:inherit;font-size:13px;line-height:18px;font-weight:400;color:var(--dsw-alias-label-secondary);text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background .12s ease,color .12s ease}',
+    '.dshc-nav-item:hover{color:var(--dsw-alias-label-primary)}',
+    '.dshc-nav-item[aria-selected="true"]{background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-weight:500}',
+    '.dshc-nav-item:focus-visible{outline:2px solid var(--dsw-alias-link);outline-offset:1px}',
+    '.dshc-pane{flex:1 1 380px;min-width:0;display:flex;flex-direction:column;gap:8px}',
+    '.dshc-pane-title{margin:0;font-size:14px;line-height:20px;font-weight:600;color:var(--dsw-alias-label-primary)}',
 
-    /* 带勾选框的设置行：勾选框在左，文字块紧跟。整行是 <label>，点文字也能勾。 */
-    '.dshc-pref{display:flex;align-items:flex-start;gap:10px;min-width:0;font-size:13px;line-height:18px;color:var(--dsw-alias-label-secondary);cursor:pointer}',
-    '.dshc-pref>input.dshc-check{flex:none;width:15px;height:15px;margin:1px 0 0;accent-color:var(--dsw-alias-brand-primary);cursor:pointer}',
-    '.dshc-pref-copy{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1 1 auto}',
-    '.dshc-pref-label{font-weight:500;color:var(--dsw-alias-label-primary)}',
-    '.dshc-pref-hint{font-size:12px;line-height:17px;color:var(--dsw-alias-label-tertiary)}',
-    /* 控件紧跟标签，不推到最右：WorkBuddy 用 pref-lead 承载「标签 + 下拉/按钮」。 */
-    '.dshc-pref-lead{display:flex;align-items:center;justify-content:flex-start;gap:10px;min-width:0;flex-wrap:wrap}',
-    '.dshc-pref-lead>.dshc-pref-label{flex:none}',
+    /* 动作结果：成功用次级文字，失败用状态红。 */
+    '.dshc-notice{margin:0;font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary)}',
+    '.dshc-notice[data-tone="warn"]{color:var(--dsw-alias-state-error-primary)}',
 
-    /* 没有勾选框的设置行：左缩进 25px = 15px 勾选框 + 10px 间距，
-       让文字起点与上面带勾选框的行对齐，而不是落在勾选框下面。 */
-    '.dshc-field{display:flex;flex-direction:column;gap:3px;padding-left:25px;min-width:0}',
-    /* 需要占满整行、不缩进的内容（账号列表、登录相位）。 */
-    '.dshc-block{display:flex;flex-direction:column;gap:8px;min-width:0}',
+    /* 卡片：当前板块的行都装在这一张里。 */
+    '.dshc-card{display:flex;flex-direction:column;min-width:0;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-multi-select);overflow:hidden}',
+    /* 卡片内相邻两行之间画线；线在卡片内部，卡片外不出现。 */
+    '.dshc-card>*+*{border-top:1px solid var(--dsw-alias-border-l1)}',
 
-    /* 提示文字：不使用边框卡片，保持与 WorkBuddy 一致的纯文字样式。
-       需要强调时给左侧一道 2px 竖线；这是唯一用线的地方。 */
-    '.dshc-note{margin:0;font-size:12px;line-height:17px;color:var(--dsw-alias-label-tertiary)}',
-    '.dshc-warn{margin:0;font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary);border-left:2px solid var(--dsw-alias-brand-primary);padding:1px 0 1px 9px}',
-    '.dshc-error{margin:0;font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary);border-left:2px solid var(--dsw-alias-border-l2);padding:1px 0 1px 9px}',
-    '.dshc-link{color:var(--dsw-alias-brand-primary);word-break:break-all;font-size:12px}',
-    '.dshc-empty{margin:0;font-size:12px;line-height:17px;color:var(--dsw-alias-label-tertiary)}',
+    /* 卡片里的行：左标签（可带说明）/ 右控件。 */
+    '.dshc-row{display:flex;align-items:center;gap:10px;min-width:0;padding:12px 14px;min-height:48px}',
+    '.dshc-row-copy{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 auto}',
+    '.dshc-row-label{font-size:13px;line-height:18px;font-weight:500;color:var(--dsw-alias-label-primary)}',
+    '.dshc-row-hint{margin:0;font-size:12px;line-height:17px;color:var(--dsw-alias-label-tertiary)}',
+    '.dshc-row-aside{display:flex;flex:none;align-items:center;gap:8px}',
 
-    /* 控件：尺寸照 WorkBuddy 的 .dsm-btn / 紧凑下拉。 */
-    '.dshc-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}',
-    '.dshc-btn{appearance:none;font:inherit;font-size:13px;line-height:20px;min-height:32px;cursor:pointer;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary);font-weight:500;padding:5px 14px;white-space:nowrap}',
-    '.dshc-btn:hover:not(:disabled){background:var(--dsw-alias-bg-layer-3)}',
+    /* 状态点：绿点表示「连着」，灰点表示「没读到」。 */
+    '.dshc-dot{display:inline-block;flex:none;width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-label-tertiary)}',
+    '.dshc-dot[data-tone="ok"]{background:var(--dsw-alias-state-success-primary)}',
+
+    /* 胶囊开关。 */
+    '.dshc-switch{position:relative;flex:none;width:36px;height:20px;padding:0;border:0;border-radius:999px;background:var(--dsw-alias-border-l3);cursor:pointer;transition:background .16s ease}',
+    '.dshc-switch::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--dsw-alias-switch-thumb);box-shadow:0 1px 2px var(--dsw-alias-border-l3);transition:transform .16s ease}',
+    '.dshc-switch[data-on="true"]{background:var(--dsw-alias-brand-primary)}',
+    '.dshc-switch[data-on="true"]::after{transform:translateX(16px)}',
+    '.dshc-switch:disabled{opacity:.4;cursor:default}',
+    '.dshc-switch:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
+
+    /* 列表行（账号）：勾选框在左，名称与额度一行、状态一行，操作在右。 */
+    '.dshc-check{flex:none;width:15px;height:15px;margin:0;accent-color:var(--dsw-alias-brand-primary);cursor:pointer}',
+    '.dshc-check:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
+    '.dshc-acct-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-width:0}',
+    '.dshc-name{flex:1 1 auto;min-width:0;font-size:13px;line-height:18px;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    /* 额度贴着名称右端，用小号等宽数字；它不是按钮，所以不抢操作的视觉位置。 */
+    '.dshc-quota{flex:none;font-size:11px;line-height:17px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;white-space:nowrap}',
+    '.dshc-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:11px;line-height:17px;color:var(--dsw-alias-label-tertiary);min-width:0}',
+
+    /* 提示与链接。 */
+    '.dshc-warn{margin:0;font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary)}',
+    '.dshc-link{color:var(--dsw-alias-link);word-break:break-all;font-size:12px}',
+
+    /* 控件：尺寸沿用 WorkBuddy 的按钮，但收紧到卡片行内的高度。 */
+    '.dshc-btn{appearance:none;font:inherit;font-size:12px;line-height:18px;min-height:28px;cursor:pointer;border:1px solid var(--dsw-alias-border-l2);border-radius:7px;background:transparent;color:var(--dsw-alias-label-secondary);font-weight:500;padding:4px 10px;white-space:nowrap}',
+    '.dshc-btn:hover:not(:disabled){background:var(--dsw-alias-bg-layer-1)}',
     '.dshc-btn:disabled{opacity:.4;cursor:default}',
-    '.dshc-btn[data-tone="danger"]{border-color:transparent;font-weight:400}',
-    '.dshc-btn[data-tone="primary"]{border-color:transparent;background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-layer-3)}',
-    '.dshc-select{flex:none;font:inherit;font-size:12px;line-height:16px;padding:3px 8px;border-radius:7px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary);cursor:pointer;max-width:20em}',
-    '.dshc-btn:focus-visible,.dshc-check:focus-visible,.dshc-select:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
-
-    /* 账号：WorkBuddy 的设置页里没有这类列表，沿用它的行骨架——
-       勾选框在左 + 名称/状态文字块，操作按钮缩进到文字起点下方。 */
-    '.dshc-acct-list{display:flex;flex-direction:column;gap:14px;min-width:0}',
-    '.dshc-acct{display:flex;flex-direction:column;gap:6px;min-width:0}',
-    '.dshc-acct-name{font-size:13px;line-height:18px;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-    '.dshc-acct-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:11px;line-height:17px;color:var(--dsw-alias-label-tertiary);min-width:0}',
-    '.dshc-acct-foot{display:flex;align-items:center;gap:8px;padding-left:25px;min-width:0}',
-    '.dshc-acct-quota{flex:none;font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary);min-width:0}',
-    '.dshc-badge{display:inline-block;font-size:11px;line-height:17px;padding:0 6px;border-radius:5px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);white-space:nowrap}',
+    '.dshc-btn[data-tone="danger"]{border-color:transparent;font-weight:400;padding:4px 6px}',
+    '.dshc-select{flex:none;font:inherit;font-size:12px;line-height:16px;padding:4px 8px;border-radius:7px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);cursor:pointer;max-width:15em}',
+    '.dshc-btn:focus-visible,.dshc-select:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
+    '.dshc-badge{display:inline-block;font-size:11px;line-height:17px;padding:0 6px;border-radius:5px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);white-space:nowrap}',
     '.dshc-badge[data-tone="ok"]{color:var(--dsw-alias-label-primary)}',
     '.dshc-badge[data-tone="warn"]{border:1px solid var(--dsw-alias-border-l2)}'
   ].join('');
+
 
   var zh = {
     navLabel: '果办 OfficeAce',
@@ -453,72 +472,68 @@
         return t('sourceImport');
       }
 
-      /**
-       * 带勾选框的设置行：勾选框在左，文字块（主标签 + 说明 + 可选控件）紧跟。
-       *
-       * 为什么是 <label> 而不是 <div>：整行可点，点文字也能勾选，命中区域比 15px
-       * 的小方块大得多。WorkBuddy 的设置行同样是 <label>。
-       *
-       * 控件放在 `.dshc-pref-lead` 里紧跟标签，**不推到行尾**：推到最后一行之外，
-       * 用户看不出这个勾是设给谁的。
-       */
-      function PrefRow(props) {
-        return h('label', { className: 'dshc-pref', title: props.title },
-          h('input', {
-            type: 'checkbox',
-            className: 'dshc-check',
-            checked: props.checked === true,
-            disabled: props.disabled === true,
-            'aria-label': props.label,
-            onChange: props.onChange
-          }),
-          h('span', { className: 'dshc-pref-copy' },
-            props.control !== undefined
-              ? h('span', { className: 'dshc-pref-lead' },
-                  h('span', { className: 'dshc-pref-label' }, props.label),
-                  props.control
-                )
-              : h('span', { className: 'dshc-pref-label' }, props.label),
+      /** 一行设置：左边标签（可带说明），右边控件。 */
+      function Row(props) {
+        return h('div', { className: 'dshc-row', title: props.title },
+          props.lead !== undefined && props.lead !== null ? props.lead : null,
+          h('div', { className: 'dshc-row-copy' },
+            h('div', { className: 'dshc-row-label' }, props.label),
             props.hint !== undefined && props.hint !== null
-              ? h('span', { className: 'dshc-pref-hint' }, props.hint)
+              ? h('p', { className: 'dshc-row-hint' }, props.hint)
               : null
+          ),
+          props.aside !== undefined && props.aside !== null
+            ? h('div', { className: 'dshc-row-aside' }, props.aside)
+            : null
+        );
+      }
+
+      /** 只有文字的一行：说明、提示、空态。 */
+      function NoteRow(props) {
+        var cls = props.tone === 'warn' ? 'dshc-warn' : 'dshc-row-hint';
+        return h('div', { className: 'dshc-row' },
+          h('div', { className: 'dshc-row-copy' },
+            h('p', {
+              className: cls,
+              'aria-live': props.live === true ? 'polite' : undefined
+            }, props.text)
           )
         );
       }
 
       /**
-       * 没有勾选框的设置行：主标签 + 说明 + 控件。
+       * 开关行：胶囊滑块。
        *
-       * 左缩进 25px 与 `PrefRow` 的文字起点对齐（15px 勾选框 + 10px 间距），否则
-       * 两类行混排时文字会左右跳。
+       * 用 <button role="switch"> 而不是勾选框：勾选框表达「选哪些」（账号入池），
+       * 开关表达「开/关」（启用池），两者语义不同，混用会让人以为在选条目。
        */
-      function FieldRow(props) {
-        return h('div', { className: 'dshc-field' },
-          props.control !== undefined
-            ? h('span', { className: 'dshc-pref-lead' },
-                h('span', { className: 'dshc-pref-label' }, props.label),
-                props.control
-              )
-            : h('span', { className: 'dshc-pref-label' }, props.label),
-          props.hint !== undefined && props.hint !== null
-            ? h('span', { className: 'dshc-pref-hint' }, props.hint)
-            : null
+      function SwitchRow(props) {
+        return h('div', { className: 'dshc-row' },
+          h('div', { className: 'dshc-row-copy' },
+            h('div', { className: 'dshc-row-label' }, props.label),
+            props.hint !== undefined && props.hint !== null
+              ? h('p', { className: 'dshc-row-hint' }, props.hint)
+              : null
+          ),
+          h('div', { className: 'dshc-row-aside' },
+            h('button', {
+              type: 'button',
+              className: 'dshc-switch',
+              role: 'switch',
+              'data-on': props.checked === true ? 'true' : 'false',
+              'aria-checked': props.checked === true ? 'true' : 'false',
+              'aria-label': props.label,
+              disabled: props.disabled === true,
+              onClick: function () { props.onChange(props.checked !== true); }
+            })
+          )
         );
       }
 
-      /** 一组设置：可选的组标题 + 组内 14px 竖排的行。 */
-      function Group(props) {
-        return h('div', { className: 'dshc-group' },
-          props.title !== undefined ? h('h4', { className: 'dshc-group-title' }, props.title) : null,
-          props.children
-        );
-      }
-
-      /**
-       * 一条账号。
+      /** 一条账号。
        *
-       * 三行：勾选+名称、来源/有效期/额度、操作。不用表格——宿主内容列固定约 564px，
-       * 六列必然塌成纵向堆叠，反而比这个专用版式更长更难读。
+       *  一行装下「勾选框 / 名称+来源状态 / 额度+操作」：宿主内容列固定约 564px，
+       *  六列表格会塌成纵向堆叠，所以用这一行的三段式，而不是表格。
        */
       function AccountRow(props) {
         var account = props.account;
@@ -539,30 +554,29 @@
           badges.push(h('span', { key: 'rn', className: 'dshc-badge' }, t('notRenewable')));
         }
 
-        // 只有上半部分包在 <label> 里：按钮不能放进 label，否则点「删除」会连带勾选。
-        return h('div', { className: 'dshc-acct' },
-          h('label', { className: 'dshc-pref' },
-            h('input', {
-              type: 'checkbox',
-              className: 'dshc-check',
-              checked: account.inPool === true,
-              disabled: busy,
-              'aria-label': t('colPool') + '：' + accountName(account),
-              onChange: function (event) { props.onToggleMember(account.id, event.target.checked); }
-            }),
-            h('span', { className: 'dshc-pref-copy' },
-              h('span', { className: 'dshc-acct-name', title: account.id }, accountName(account)),
-              h('span', { className: 'dshc-acct-meta' },
-                h('span', null, sourceText(account, t)),
-                account.stsRemainingMs !== undefined
-                  ? h('span', null, remainingText(account.stsRemainingMs))
-                  : null,
-                badges
-              )
+        return h('div', { className: 'dshc-row' },
+          h('input', {
+            type: 'checkbox',
+            className: 'dshc-check',
+            checked: account.inPool === true,
+            disabled: busy,
+            'aria-label': t('colPool') + '：' + accountName(account),
+            onChange: function (event) { props.onToggleMember(account.id, event.target.checked); }
+          }),
+          h('div', { className: 'dshc-row-copy' },
+            h('div', { className: 'dshc-acct-head' },
+              h('span', { className: 'dshc-name', title: account.id }, accountName(account)),
+              h('span', { className: 'dshc-quota', title: t('colQuota') }, quotaText(account.quota, t))
+            ),
+            h('div', { className: 'dshc-meta' },
+              h('span', null, sourceText(account, t)),
+              account.stsRemainingMs !== undefined
+                ? h('span', null, remainingText(account.stsRemainingMs))
+                : null,
+              badges
             )
           ),
-          h('div', { className: 'dshc-acct-foot' },
-            h('span', { className: 'dshc-acct-quota' }, quotaText(account.quota, t)),
+          h('div', { className: 'dshc-row-aside' },
             h('button', {
               type: 'button',
               className: 'dshc-btn',
@@ -595,39 +609,49 @@
         else if (view.phase === 'cancelled') text = t('loginCancelled');
         else text = format(t('loginFailed'), { message: view.message || '—' });
 
-        return h('div', { className: 'dshc-block' },
-          h('p', { className: 'dshc-note', 'aria-live': 'polite' }, text),
-          view.authorizeUrl !== undefined && active
-            ? h('a', {
+        var cancelButton = active
+          ? h('button', {
+              type: 'button',
+              className: 'dshc-btn',
+              disabled: props.busy,
+              onClick: props.onCancel
+            }, t('loginCancel'))
+          : null;
+
+        var rows = [];
+        rows.push(h('div', { key: 'phase', className: 'dshc-row' },
+          h('div', { className: 'dshc-row-copy' },
+            h('p', { className: 'dshc-row-hint', 'aria-live': 'polite' }, text)
+          ),
+          cancelButton !== null ? h('div', { className: 'dshc-row-aside' }, cancelButton) : null
+        ));
+        if (view.authorizeUrl !== undefined && active) {
+          rows.push(h('div', { key: 'link', className: 'dshc-row' },
+            h('div', { className: 'dshc-row-copy' },
+              h('a', {
                 className: 'dshc-link',
                 href: view.authorizeUrl,
                 target: '_blank',
                 rel: 'noreferrer noopener'
               }, t('loginOpenLink'))
-            : null,
-          active
-            ? h('div', { className: 'dshc-toolbar' },
-                h('button', {
-                  type: 'button',
-                  className: 'dshc-btn',
-                  disabled: props.busy,
-                  onClick: props.onCancel
-                }, t('loginCancel'))
-              )
-            : null
-        );
+            )
+          ));
+        }
+        return h(React.Fragment, null, rows);
       }
 
-      /** 页头：图标 + 标题 + 版本 + 一句简介。 */
+      /** 页头：图标 + 标题（含版本号）+ 一句简介；下方分隔线由 CSS 画。 */
       function PageHead(props) {
         var t = props.t;
         return h('div', { className: 'dshc-head' },
-          h('span', { className: 'dshc-head-icon' }, h(SectionIcon, { size: 24 })),
-          h('span', { className: 'dshc-title' },
+          h('span', { className: 'dshc-head-icon' }, h(SectionIcon, { size: 18 })),
+          h('h2', { className: 'dshc-title' },
             t('title'),
             props.version !== undefined ? h('span', { className: 'dshc-version' }, 'v' + props.version) : null
           ),
-          h('span', { className: 'dshc-desc' }, t('desc'))
+          h('p', { className: 'dshc-desc' },
+            props.desc !== undefined && props.desc !== null ? props.desc : t('desc')
+          )
         );
       }
 
@@ -638,6 +662,10 @@
         var [notice, setNotice] = React.useState(undefined);
         var [current, setCurrent] = React.useState(snapshot);
         var [, forceRender] = React.useState(0);
+        // 预览脚本会用 initialTab 指定要截图的板块；宿主只注入 t，这里默认第一块。
+        var [activeTab, setActiveTab] = React.useState(
+          typeof props.initialTab === 'string' ? props.initialTab : 'desktop'
+        );
 
         React.useEffect(function () {
           var cancelled = false;
@@ -729,92 +757,113 @@
 
         var poolEmpty = poolEnabled && accounts.length > 0 && accounts.every(function (a) { return a.inPool !== true; });
 
-        return h('div', { className: 'dshc-root' },
-          h(PageHead, {
-            t: t,
-            version: view !== undefined ? view.version : undefined
-          }),
+        /* 板块：导航项与右侧内容同源，避免两处各写一份标签。 */
+        var tabs = [
+          { id: 'desktop', label: t('groupDesktop') },
+          { id: 'login', label: t('groupLogin') },
+          { id: 'accounts', label: t('groupAccounts') },
+          { id: 'pool', label: t('groupPool') },
+          { id: 'other', label: t('groupOther') }
+        ];
+        var activeTabIndex = 0;
+        tabs.forEach(function (tab, index) {
+          if (tab.id === activeTab) activeTabIndex = index;
+        });
+        var activeLabel = tabs[activeTabIndex].label;
 
-          h('p', { className: 'dshc-note' },
-            format(t('statusLine'), {
-              count: accounts.length,
-              models: view !== undefined && typeof view.modelCount === 'number' ? view.modelCount : 0
-            })
-          ),
+        /** 板块导航的键盘操作：↑↓/←→ 切换，Home/End 到首尾，焦点跟着走。 */
+        function onNavKeyDown(event) {
+          var nextIndex = -1;
+          if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
+            nextIndex = (activeTabIndex + 1) % tabs.length;
+          } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+            nextIndex = (activeTabIndex - 1 + tabs.length) % tabs.length;
+          } else if (event.key === 'Home') {
+            nextIndex = 0;
+          } else if (event.key === 'End') {
+            nextIndex = tabs.length - 1;
+          }
+          if (nextIndex === -1) return;
+          event.preventDefault();
+          setActiveTab(tabs[nextIndex].id);
+          if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+            var node = document.getElementById('dshc-tab-' + tabs[nextIndex].id);
+            if (node !== null && typeof node.focus === 'function') node.focus();
+          }
+        }
 
-          h(Group, { title: t('groupDesktop') },
-            h(FieldRow, {
-              label: t('desktopLabel'),
-              hint: detected ? t('desktopDetected') : t('desktopMissing'),
-              control: h('button', {
-                type: 'button',
-                className: 'dshc-btn',
-                disabled: busy,
-                onClick: function () { void run('sync-desktop', {}); }
-              }, t('syncBtn'))
-            }),
-            reasonHint !== undefined ? h('p', { className: 'dshc-warn' }, reasonHint) : null
-          ),
+        /* 动作结果跟着「刚点按钮的那个板块」走，所以提示放在内容栏里而不是页顶。 */
+        var paneNotice = notice !== undefined
+          ? h('p', {
+              className: 'dshc-notice',
+              'data-tone': notice.ok === true ? 'ok' : 'warn',
+              'aria-live': 'polite'
+            }, notice.text)
+          : null;
 
-          h(Group, { title: t('groupLogin') },
-            h(FieldRow, {
+        var paneRows;
+        if (activeTab === 'login') {
+          paneRows = [
+            h(Row, {
+              key: 'login',
               label: t('loginLabel'),
               hint: t('loginHint'),
-              control: h('button', {
+              aside: h('button', {
                 type: 'button',
                 className: 'dshc-btn',
-                'data-tone': 'primary',
                 disabled: busy || isLoginActive(login),
                 onClick: function () { void run('login-start', {}); }
               }, busy ? t('working') : t('loginAdd'))
             }),
-            h(LoginStatus, { view: login, t: t, busy: busy, onCancel: function () { void run('login-cancel', {}); } }),
-            notice !== undefined
-              ? h('p', {
-                  className: notice.ok === true ? 'dshc-note' : 'dshc-error',
-                  'aria-live': 'polite'
-                }, notice.text)
-              : null
-          ),
-
-          h(Group, { title: t('groupAccounts') },
-            h('p', { className: 'dshc-note' }, t('accountsHint')),
-            accounts.length === 0
-              ? h('p', { className: 'dshc-empty' }, t('empty'))
-              : h('div', { className: 'dshc-acct-list' }, accounts.map(function (account) {
-                  return h(AccountRow, {
-                    key: account.id,
-                    account: account,
-                    t: t,
-                    busy: busy,
-                    onToggleMember: toggleMember,
-                    onTest: testAccount,
-                    onRemove: removeAccount
-                  });
-                }))
-          ),
-
-          h(Group, { title: t('groupPool') },
-            h(PrefRow, {
+            h(LoginStatus, {
+              key: 'status',
+              view: login,
+              t: t,
+              busy: busy,
+              onCancel: function () { void run('login-cancel', {}); }
+            })
+          ];
+        } else if (activeTab === 'accounts') {
+          paneRows = [h(NoteRow, { key: 'hint', text: t('accountsHint') })];
+          if (accounts.length === 0) {
+            paneRows.push(h(NoteRow, { key: 'empty', text: t('empty') }));
+          } else {
+            accounts.forEach(function (account) {
+              paneRows.push(h(AccountRow, {
+                key: account.id,
+                account: account,
+                t: t,
+                busy: busy,
+                onToggleMember: toggleMember,
+                onTest: testAccount,
+                onRemove: removeAccount
+              }));
+            });
+          }
+        } else if (activeTab === 'pool') {
+          paneRows = [
+            h(SwitchRow, {
+              key: 'switch',
               label: t('poolLabel'),
               hint: poolEnabled ? t('poolHintOn') : t('poolHintOff'),
               checked: poolEnabled,
               disabled: busy,
-              onChange: function (event) { void run('settings', { poolEnabled: event.target.checked }); }
+              onChange: function (next) { void run('settings', { poolEnabled: next }); }
             }),
             poolEnabled
-              ? h(FieldRow, {
+              ? h(Row, {
+                  key: 'active',
                   label: t('poolActiveLabel'),
                   hint: activeId !== undefined ? activeName : t('poolActiveUnknown')
                 })
               : null,
-            poolEmpty ? h('p', { className: 'dshc-warn' }, t('poolEmptyMembers')) : null,
             poolEnabled
               ? null
-              : h(FieldRow, {
+              : h(Row, {
+                  key: 'select',
                   label: t('selectLabel'),
                   hint: t('selectHint'),
-                  control: h('select', {
+                  aside: h('select', {
                     className: 'dshc-select',
                     value: selectedId === undefined ? '' : selectedId,
                     disabled: busy,
@@ -830,20 +879,90 @@
                       return h('option', { key: account.id, value: account.id }, accountName(account));
                     })
                   )
-                })
-          ),
-
-          h(Group, { title: t('groupOther') },
-            h(FieldRow, {
+                }),
+            poolEmpty ? h(NoteRow, { key: 'empty', tone: 'warn', text: t('poolEmptyMembers') }) : null
+          ];
+        } else if (activeTab === 'other') {
+          paneRows = [
+            h(Row, {
+              key: 'refresh',
               label: t('refreshLabel'),
               hint: t('refreshHint'),
-              control: h('button', {
+              aside: h('button', {
                 type: 'button',
                 className: 'dshc-btn',
                 disabled: busy,
                 onClick: function () { void run('refresh', {}); }
               }, t('refresh'))
             })
+          ];
+        } else {
+          paneRows = [
+            h(Row, {
+              key: 'desktop',
+              label: t('desktopLabel'),
+              lead: h('span', {
+                className: 'dshc-dot',
+                'data-tone': detected ? 'ok' : 'idle',
+                'aria-hidden': 'true'
+              }),
+              hint: detected ? t('desktopDetected') : t('desktopMissing'),
+              aside: h('button', {
+                type: 'button',
+                className: 'dshc-btn',
+                disabled: busy,
+                onClick: function () { void run('sync-desktop', {}); }
+              }, t('syncBtn'))
+            }),
+            reasonHint !== undefined ? h(NoteRow, { key: 'reason', tone: 'warn', text: reasonHint }) : null
+          ];
+        }
+
+        return h('div', { className: 'dshc-root' },
+          h(PageHead, {
+            t: t,
+            version: view !== undefined ? view.version : undefined,
+            desc: format(t('statusLine'), {
+              count: accounts.length,
+              models: view !== undefined && typeof view.modelCount === 'number' ? view.modelCount : 0
+            })
+          }),
+
+          h('div', { className: 'dshc-body' },
+            h('div', {
+              className: 'dshc-nav',
+              role: 'tablist',
+              'aria-orientation': 'vertical',
+              onKeyDown: onNavKeyDown
+            },
+              tabs.map(function (tab, index) {
+                var selected = index === activeTabIndex;
+                return h('button', {
+                  key: tab.id,
+                  type: 'button',
+                  role: 'tab',
+                  id: 'dshc-tab-' + tab.id,
+                  className: 'dshc-nav-item',
+                  'aria-selected': selected ? 'true' : 'false',
+                  'aria-controls': 'dshc-pane',
+                  tabIndex: selected ? 0 : -1,
+                  onClick: function () {
+                    setNotice(undefined);
+                    setActiveTab(tab.id);
+                  }
+                }, tab.label);
+              })
+            ),
+            h('div', {
+              className: 'dshc-pane',
+              role: 'tabpanel',
+              id: 'dshc-pane',
+              'aria-labelledby': 'dshc-tab-' + activeTab
+            },
+              h('h3', { className: 'dshc-pane-title' }, activeLabel),
+              paneNotice,
+              h('div', { className: 'dshc-card' }, paneRows)
+            )
           )
         );
       }

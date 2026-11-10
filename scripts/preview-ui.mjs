@@ -5,8 +5,15 @@
  * 完整性 —— 它验不出「行高塌了」「控件换行错位」「勾选框被推到右端」这些只有真
  * 渲染才看得见的问题。装进宿主再刷新一次的成本远高于开一个静态预览页。
  *
+ * 这里**不再手抄一份 HTML 镜像**：早年这个脚本用字符串拼出一份等价结构，版式一
+ * 改它就和真组件脱节（预览里好看、装上却是旧样子），所以改成把 `bundle.js` 里真正
+ * 的 `SettingsSection` 渲染出来。办法是一个极简 React（只实现 `createElement` /
+ * `useState` / `useEffect` / `Fragment`，够这个组件用）+ 一个同步 thenable 的
+ * `fetch`：`loadStatus()` 的 Promise 链因此能在同一轮里跑完，不必等浏览器时序。
+ *
  * 用法：`node scripts/preview-ui.mjs` 起预览服务，浏览器打开打印出的地址。
- *      `node scripts/preview-ui.mjs --light` 用浅色主题。
+ *      `node scripts/preview-ui.mjs --light` 默认浅色主题。
+ *      `node scripts/preview-ui.mjs --tab=pool` 直接预览某个板块。
  *      `node scripts/preview-ui.mjs --check` 只做装配自检，供 gate 使用。
  */
 
@@ -14,7 +21,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
-/** 从 bundle 源码里抽出 CSS 与两份字典。 */
+/** 从 bundle 源码里抽出 CSS 与两份字典（不再用于渲染，保留给自检与别处取用）。 */
 export function extractAssets(source) {
   const cssMatch = /var CSS = \[([\s\S]*?)\]\.join\(''\);/u.exec(source);
   if (cssMatch === null) throw new Error('找不到 CSS 数组');
@@ -61,7 +68,7 @@ function demoSnapshot(nowMs, version) {
         stsRemainingMs: 42 * 60 * 1000,
         inPool: true,
         usable: true,
-        quota: { total: 4600, used: 1200, remaining: 3400, plan: '个人体验版', readAtMs: nowMs },
+        quota: { total: 20000, used: 1200, remaining: 18800, plan: '个人体验版', readAtMs: nowMs },
         syncedAtMs: nowMs - 60_000,
       },
       {
@@ -112,102 +119,283 @@ function demoSnapshot(nowMs, version) {
   };
 }
 
-/** 剩余毫秒说成人话；与 `bundle.js` 里的 `remainingText()` 逐字同规则。 */
-function remainingText(ms) {
-  if (typeof ms !== 'number' || !Number.isFinite(ms)) return '—';
-  if (ms <= 0) return '0';
-  if (ms >= 3600000) return Math.ceil(ms / 3600000) + 'h';
-  if (ms >= 60000) return Math.ceil(ms / 60000) + 'm';
-  return Math.ceil(ms / 1000) + 's';
+// ------------------------------------------------------------------ 极简 React
+
+const Fragment = Symbol('Fragment');
+
+/**
+ * 把组件树渲染成 HTML 字符串。
+ *
+ * 只覆盖这个组件用到的 React 形状：函数组件、`className`/`data-*`/`aria-*` 属性、
+ * 布尔属性、`React.Fragment`、`useState`（保持状态、`set` 直接改值）、`useEffect`
+ * （登记后由外层同步执行）。事件处理器与 `key` 一律不落到 HTML 上。
+ */
+function createPreviewRuntime(snapshot) {
+  const hooks = { values: [], effects: [], index: 0 };
+  const cssParts = [];
+  const errors = [];
+
+  const React = {
+    Fragment,
+    createElement(type, props, ...children) {
+      return { type, props: props || {}, children };
+    },
+    useState(initial) {
+      const slot = hooks.index;
+      hooks.index += 1;
+      if (!(slot in hooks.values)) {
+        hooks.values[slot] = typeof initial === 'function' ? initial() : initial;
+      }
+      return [
+        hooks.values[slot],
+        (next) => {
+          hooks.values[slot] = typeof next === 'function' ? next(hooks.values[slot]) : next;
+        },
+      ];
+    },
+    useEffect(effect) {
+      hooks.effects.push(effect);
+    },
+  };
+
+  // 同步 thenable：让 loadStatus() 的 Promise 链在这一轮里走完。
+  const thenable = (value) => {
+    const self = {
+      value,
+      then(onOk) {
+        if (typeof onOk !== 'function') return self;
+        let result;
+        try {
+          result = onOk(value);
+        } catch {
+          return thenable(undefined);
+        }
+        // Promise 语义：回调返回 thenable 要展开，否则下一环拿到的是包装对象。
+        if (result !== null && typeof result === 'object' && 'value' in result) return result;
+        return thenable(result);
+      },
+      catch() {
+        return self;
+      },
+    };
+    return self;
+  };
+
+  const scope = {
+    fetch: () => thenable({ ok: true, json: () => thenable(snapshot) }),
+    document: {
+      querySelector: () => null,
+      createElement: () => ({ dataset: {} }),
+      head: {
+        appendChild: (tag) => {
+          if (typeof tag.textContent === 'string') cssParts.push(tag.textContent);
+        },
+      },
+    },
+    __ModuleLoader__: { load: (module) => modules.push(module) },
+    __PREVIEW_SNAPSHOT__: snapshot,
+  };
+  const modules = [];
+  const dictionaries = {};
+  let section;
+
+  return {
+    React,
+    scope,
+    errors,
+    get css() {
+      return cssParts.join('\n');
+    },
+    /** 执行 bundle 并 `apply` 进假 ctx，拿到 settings.section 组件。 */
+    boot(source) {
+      const patched = source.replace(
+        'var snapshot = undefined;',
+        'var snapshot = globalThis.__PREVIEW_SNAPSHOT__;',
+      );
+      const run = new Function(
+        'globalThis',
+        'fetch',
+        'document',
+        'setTimeout',
+        'clearTimeout',
+        'AbortController',
+        patched,
+      );
+      run(
+        scope,
+        scope.fetch,
+        scope.document,
+        // 轮询定时器不给真的：预览只需要首帧，挂着定时器会让进程不退出。
+        () => 0,
+        () => undefined,
+        class {
+          constructor() {
+            this.signal = {};
+          }
+          abort() {}
+        },
+      );
+
+      if (modules.length !== 1) throw new Error(`bundle 未注册模块（${String(modules.length)} 个）`);
+      const plugin = modules[0].factory((id) => (id === 'react' ? React : undefined));
+      plugin.apply({
+        effect(effect) {
+          try {
+            effect();
+          } catch (error) {
+            errors.push(`effect: ${error.message}`);
+          }
+        },
+        locale: {
+          register(namespace, dictionary) {
+            dictionaries[namespace] = dictionary;
+            return () => {};
+          },
+          bind(namespace) {
+            return (key) => {
+              const dictionary = dictionaries[namespace];
+              if (dictionary && typeof dictionary.zh?.[key] === 'string') return dictionary.zh[key];
+              return key;
+            };
+          },
+        },
+        slots: {
+          inject(name, callback) {
+            try {
+              callback();
+            } catch (error) {
+              errors.push(`inject(${name}): ${error.message}`);
+            }
+          },
+          register(options, component) {
+            if (options?.name === 'settings.section') section = component;
+            return { dispose() {} };
+          },
+        },
+      });
+
+      if (typeof section !== 'function') throw new Error('没拿到 settings.section 组件');
+      return this;
+    },
+    /** 渲染到 HTML：先跑一帧、执行副作用、再跑一帧，让异步读到快照后的状态落下来。 */
+    render(options = {}) {
+      // 逐板块自检时要把 hook 状态清掉，否则 useState 的初值只在第一次生效，
+      // 后面几块渲染出来的还是第一块的内容。
+      if (options.reset === true) hooks.values = [];
+      // 用插件自己注册的那份 zh 字典渲染，别用 identity：否则预览里全是 i18n 键，
+      // 看不出「文案长了会不会换行」这类真实版式问题。
+      const dictionary = Object.values(dictionaries)[0]?.zh ?? {};
+      const translate = (key) =>
+        typeof dictionary[key] === 'string' ? dictionary[key] : key;
+      let markup = '';
+      for (let pass = 0; pass < 4; pass += 1) {
+        hooks.index = 0;
+        hooks.effects = [];
+        markup = renderToString(section({ t: translate, initialTab: options.tab }));
+        const effects = hooks.effects;
+        hooks.effects = [];
+        for (const effect of effects) {
+          try {
+            effect();
+          } catch (error) {
+            errors.push(`useEffect: ${error.message}`);
+          }
+        }
+      }
+      return markup;
+    },
+  };
 }
 
-/** 预览页：不加载 React，直接把版式结构画成等价 HTML，只验版式不验逻辑。 */
-function renderPreviewPage({ css, zh, snapshot, initialTheme }) {
-  const esc = (value) =>
-    String(value)
-      .replace(/&/gu, '&amp;')
-      .replace(/</gu, '&lt;')
-      .replace(/>/gu, '&gt;')
-      .replace(/"/gu, '&quot;');
+const VOID_TAGS = new Set(['input', 'br', 'img', 'hr', 'meta', 'link']);
+const escapeHtml = (value) =>
+  String(value).replace(/&/gu, '&amp;').replace(/</gu, '&lt;').replace(/>/gu, '&gt;');
+const escapeAttr = (value) => String(value).replace(/&/gu, '&amp;').replace(/"/gu, '&quot;');
 
-  /** 带勾选框的行：勾选框在左、文字块紧跟。 */
-  const pref = (label, hint, checked) =>
-    `<label class="dshc-pref">` +
-    `<input type="checkbox" class="dshc-check"${checked ? ' checked' : ''}>` +
-    `<span class="dshc-pref-copy"><span class="dshc-pref-label">${esc(label)}</span>` +
-    (hint === undefined ? '' : `<span class="dshc-pref-hint">${esc(hint)}</span>`) +
-    `</span></label>`;
+function renderToString(node) {
+  if (node === null || node === undefined || node === true || node === false) return '';
+  if (typeof node === 'string' || typeof node === 'number') return escapeHtml(node);
+  if (Array.isArray(node)) return node.map(renderToString).join('');
 
-  /** 无勾选框的行：左缩进 25px，控件紧跟标签。 */
-  const field = (label, hint, controlHtml) =>
-    `<div class="dshc-field"><span class="dshc-pref-lead">` +
-    `<span class="dshc-pref-label">${esc(label)}</span>${controlHtml === undefined ? '' : controlHtml}</span>` +
-    (hint === undefined ? '' : `<span class="dshc-pref-hint">${esc(hint)}</span>`) +
-    `</div>`;
+  const { type, props, children } = node;
+  const kids = children.length > 0 ? children : props.children === undefined ? [] : [props.children];
 
-  const group = (title, inner) => `<div class="dshc-group"><h4 class="dshc-group-title">${esc(title)}</h4>${inner}</div>`;
+  if (type === Fragment) return kids.map(renderToString).join('');
+  if (typeof type === 'function') {
+    return renderToString(type({ ...props, children: kids.length === 1 ? kids[0] : kids }));
+  }
 
-  const accountCards = snapshot.accounts
-    .map((account) => {
-      const badges = [
-        `<span class="dshc-badge" data-tone="${account.usable ? 'ok' : 'warn'}">${
-          account.usable ? esc(zh.stateUsable) : esc(zh.stateUnusable)
-        }</span>`,
-        account.hasGateway ? '' : `<span class="dshc-badge" data-tone="warn">${esc(zh.noGateway)}</span>`,
-        account.renewable ? '' : `<span class="dshc-badge">${esc(zh.notRenewable)}</span>`,
-      ].join('');
-      const remaining =
-        account.stsRemainingMs === undefined ? '' : `<span>${esc(remainingText(account.stsRemainingMs))}</span>`;
-      const quota =
-        account.quota === undefined
-          ? esc(zh.quotaUnknown)
-          : account.quota.total === undefined
-            ? esc(zh.quotaOnlyRemaining).replace('{remaining}', String(account.quota.remaining))
-            : esc(zh.quotaValue)
-                .replace('{remaining}', String(account.quota.remaining))
-                .replace('{total}', String(account.quota.total));
-
-      return (
-        `<div class="dshc-acct">` +
-        `<label class="dshc-pref">` +
-        `<input type="checkbox" class="dshc-check"${account.inPool ? ' checked' : ''}>` +
-        `<span class="dshc-pref-copy">` +
-        `<span class="dshc-acct-name">${esc(account.label)}</span>` +
-        `<span class="dshc-acct-meta">` +
-        `<span>${esc(account.origin === 'login' ? zh.sourceLogin : zh.sourceImport)}</span>` +
-        remaining +
-        badges +
-        `</span></span></label>` +
-        `<div class="dshc-acct-foot">` +
-        `<span class="dshc-acct-quota">${quota}</span>` +
-        `<button type="button" class="dshc-btn">${esc(zh.test)}</button>` +
-        `<button type="button" class="dshc-btn" data-tone="danger">${esc(zh.remove)}</button>` +
-        `</div></div>`
-      );
-    })
+  const attributes = Object.keys(props)
+    .filter((name) => name !== 'children')
+    .map((name) => renderAttr(name, props[name]))
     .join('');
+  const inner = kids.map(renderToString).join('');
+  if (VOID_TAGS.has(type)) return `<${type}${attributes}>`;
+  return `<${type}${attributes}>${inner}</${type}>`;
+}
 
+function renderAttr(name, value) {
+  if (value === undefined || value === null || value === false) return '';
+  if (name === 'key' || /^on[A-Z]/u.test(name)) return '';
+  if (value === true) return ` ${name}`;
+  const attribute = name === 'className' ? 'class' : name === 'htmlFor' ? 'for' : name;
+  return ` ${attribute}="${escapeAttr(value)}"`;
+}
+
+// ------------------------------------------------------------------ 主题 token
+
+/**
+ * 宿主真实 token 取值（从宿主样式表里抽出来的一份快照）。
+ *
+ * 必须在预览里给真值，不能自己编：`bg-layer-1/2/3` 在明主题下**都是纯白**，
+ * 卡片底色靠 `bg-multi-select` 区分，编一个假值就验不出「白底白卡」这类问题。
+ */
+const TOKENS = {
+  light: `
+    --dsw-alias-bg-layer-1:#ffffff;
+    --dsw-alias-bg-layer-2:#ffffff;
+    --dsw-alias-bg-layer-3:#ffffff;
+    --dsw-alias-bg-multi-select:#f5f6f7;
+    --dsw-alias-border-l1:rgba(0,0,0,0.04);
+    --dsw-alias-border-l2:rgba(0,0,0,0.10);
+    --dsw-alias-border-l3:rgba(0,0,0,0.12);
+    --dsw-alias-label-primary:#0f1115;
+    --dsw-alias-label-secondary:#61666b;
+    --dsw-alias-label-tertiary:#81858c;
+    --dsw-alias-brand-primary:#0f1115;
+    --dsw-alias-switch-thumb:#ffffff;
+    --dsw-alias-link:#4176e6;
+    --dsw-alias-state-success-primary:#22c55e;`,
+  dark: `
+    --dsw-alias-bg-layer-1:#232324;
+    --dsw-alias-bg-layer-2:#2c2c2e;
+    --dsw-alias-bg-layer-3:#353638;
+    --dsw-alias-bg-multi-select:#2c2c2e;
+    --dsw-alias-border-l1:rgba(255,255,255,0.06);
+    --dsw-alias-border-l2:rgba(255,255,255,0.12);
+    --dsw-alias-border-l3:rgba(255,255,255,0.16);
+    --dsw-alias-label-primary:#f9fafb;
+    --dsw-alias-label-secondary:#cfd3d6;
+    --dsw-alias-label-tertiary:#adb2b8;
+    --dsw-alias-brand-primary:#f9fafb;
+    --dsw-alias-switch-thumb:#adb2b8;
+    --dsw-alias-link:#7aaaff;
+    --dsw-alias-state-success-primary:#4ed17e;`,
+};
+
+function renderPreviewPage({ css, markup, initialTheme }) {
   return `<!doctype html>
-<html lang="zh"${initialTheme === 'light' ? ' data-theme="light"' : ''}><head><meta charset="utf-8"><title>果办 OfficeAce 设置页预览</title>
+<html lang="zh"${initialTheme === 'light' ? ' data-theme="light"' : ''}><head><meta charset="utf-8">
+<title>果办 OfficeAce 设置页预览</title>
 <style>
-  :root{
-    --dsw-alias-label-primary:#e8e9ed; --dsw-alias-label-secondary:#b8bcc4;
-    --dsw-alias-label-tertiary:#8a8f99; --dsw-alias-border-l1:#2a2c31;
-    --dsw-alias-border-l2:#3a3d45; --dsw-alias-bg-layer-1:#17181b;
-    --dsw-alias-bg-layer-2:#232529; --dsw-alias-bg-layer-3:#2b2d33;
-    --dsw-alias-brand-primary:#5686fe;
-  }
-  html[data-theme="light"]{
-    --dsw-alias-label-primary:#1f2328; --dsw-alias-label-secondary:#4a5158;
-    --dsw-alias-label-tertiary:#6b7280; --dsw-alias-border-l1:#e5e7eb;
-    --dsw-alias-border-l2:#d1d5db; --dsw-alias-bg-layer-1:#fff;
-    --dsw-alias-bg-layer-2:#f6f7f9; --dsw-alias-bg-layer-3:#eef0f3;
-    --dsw-alias-brand-primary:#2563eb;
-  }
-  body{margin:0;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);
+  :root{${TOKENS.dark}}
+  html[data-theme="light"]{${TOKENS.light}}
+  body{margin:0;background:var(--dsw-alias-bg-layer-1);
+    color:var(--dsw-alias-label-primary);
     font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
-  .frame{max-width:564px;margin:0 auto;padding:20px 22px 40px}
-  .bar{display:flex;gap:8px;align-items:center;margin-bottom:14px;font-size:12px;color:var(--dsw-alias-label-tertiary)}
+  .frame{width:564px;margin:0 auto;padding:20px 0 40px;box-sizing:border-box}
+  .bar{display:flex;gap:8px;align-items:center;margin-bottom:14px;font-size:12px;
+    color:var(--dsw-alias-label-tertiary)}
   .bar button{font:inherit;font-size:12px;cursor:pointer;border:1px solid var(--dsw-alias-border-l2);
     border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary);padding:2px 8px}
 ${css}
@@ -219,103 +407,85 @@ ${css}
     <button type="button" onclick="document.documentElement.dataset.theme =
       document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'">切换主题</button>
   </div>
-  <div class="dshc-root">
-    <div class="dshc-head">
-      <span class="dshc-head-icon">
-        <svg width="24" height="24" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.3"/>
-          <circle cx="5.5" cy="8" r="1.4" fill="currentColor"/>
-          <path d="M8.5 6.6h4M8.5 9.4h3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
-        </svg>
-      </span>
-      <span class="dshc-title">${esc(zh.title)}<span class="dshc-version">v${esc(snapshot.version)}</span></span>
-      <span class="dshc-desc">${esc(zh.desc)}</span>
-    </div>
-
-    ${group(
-      zh.groupDesktop,
-      field(zh.desktopLabel, zh.desktopMissing, `<button type="button" class="dshc-btn">${esc(zh.syncBtn)}</button>`) +
-        `<p class="dshc-warn">${esc(zh.desktopReasonMissing)}</p>`,
-    )}
-
-    ${group(
-      zh.groupLogin,
-      field(zh.loginLabel, zh.loginHint, `<button type="button" class="dshc-btn" data-tone="primary">${esc(zh.loginAdd)}</button>`),
-    )}
-
-    ${group(
-      zh.groupAccounts,
-      `<p class="dshc-note">${esc(zh.accountsHint)}</p>` +
-        `<div class="dshc-acct-list">${accountCards}</div>`,
-    )}
-
-    ${group(
-      zh.groupPool,
-      pref(zh.poolLabel, zh.poolHintOff, false) +
-        field(
-          zh.selectLabel,
-          zh.selectHint,
-          `<select class="dshc-select"><option>${esc(zh.selectNone)}</option>` +
-            snapshot.accounts.map((a) => `<option>${esc(a.label)}</option>`).join('') +
-            `</select>`,
-        ),
-    )}
-
-    ${group(
-      zh.groupOther,
-      field(zh.refreshLabel, zh.refreshHint, `<button type="button" class="dshc-btn">${esc(zh.refresh)}</button>`),
-    )}
-  </div>
+${markup}
 </div>
 </body></html>`;
 }
+
+/** 设置页的板块 id，与 bundle 里 tabs 的 id 一一对应；gate 会逐块渲染。 */
+const PREVIEW_TABS = ['desktop', 'login', 'accounts', 'pool', 'other'];
 
 /** 直接执行时才起服务；被测试 import 时不跑。 */
 const invokedDirectly = process.argv[1] !== undefined && process.argv[1].endsWith('preview-ui.mjs');
 
 if (invokedDirectly) {
   const source = await readFile(resolve('src/client/bundle.js'), 'utf8');
-  const assets = extractAssets(source);
-  // 版本号从 package.json 读：预览页写死版本号会让人以为「界面没更新」（页头徽标
-  // 是最容易看出部署是否生效的地方，它必须反映真实构建版本）。
   const { version } = JSON.parse(await readFile(resolve('package.json'), 'utf8'));
   const snapshot = demoSnapshot(Date.now(), version);
-  const initialTheme = process.argv.includes('--light') ? 'light' : 'dark';
-  const html = renderPreviewPage({ ...assets, snapshot, initialTheme });
 
-  if (process.argv.includes('--check')) {
-    // 装配自检：三样产物都能生成，且关键类名都在 CSS 里。
-    const missing = [
-      'dshc-root',
-      'dshc-head',
-      'dshc-group',
-      'dshc-pref',
-      'dshc-pref-copy',
-      'dshc-pref-lead',
-      'dshc-field',
-      'dshc-acct',
-      'dshc-select',
-    ].filter((name) => !assets.css.includes('.' + name));
-    if (missing.length > 0) {
-      console.error(`CSS 缺少关键类名：${missing.join(', ')}`);
+  const runtime = createPreviewRuntime(snapshot).boot(source);
+  const css = runtime.css;
+  const tabArgument = process.argv.find((argument) => argument.startsWith('--tab='));
+  const requestedTab =
+    tabArgument === undefined ? PREVIEW_TABS[0] : tabArgument.slice('--tab='.length);
+
+  const renderOrExit = (options) => {
+    const markup = runtime.render(options);
+    if (runtime.errors.length > 0) {
+      console.error(`预览渲染报错：\n  ${runtime.errors.join('\n  ')}`);
       process.exit(1);
     }
-    if (html.length < 2000) {
-      console.error('预览页内容过少，版式装配可能失败');
+    if (markup.length < 200) {
+      console.error(`板块 ${String(options.tab)} 渲染内容过少，版式装配可能失败`);
+      process.exit(1);
+    }
+    return markup;
+  };
+
+  if (process.argv.includes('--check')) {
+    // 装配自检，两块都要验：
+    // - 每个板块都能渲染出内容，且切换之后内容确实变了（挡住「点了导航没反应」）；
+    // - 所有板块用到的类名都在 CSS 里有规则（挡住「类名改了样式没跟上」——
+    //   那是装上之后整块没样式、本地却全绿的一类问题）。
+    // 只渲染默认板块是不够的：账号、账号池的类名只在各自板块里出现。
+    const used = new Set();
+    const markups = new Map();
+    for (const tab of PREVIEW_TABS) {
+      const markup = renderOrExit({ tab, reset: true });
+      markups.set(tab, markup);
+      for (const match of markup.matchAll(/class="([^"]*)"/gu)) {
+        for (const name of match[1].split(/\s+/u)) {
+          if (name.startsWith('dshc-')) used.add(name);
+        }
+      }
+    }
+    if (new Set(markups.values()).size !== PREVIEW_TABS.length) {
+      console.error('切换板块后渲染内容没有变化：导航可能没有接上状态');
+      process.exit(1);
+    }
+    const missing = [...used].filter((name) => !css.includes(`.${name}`));
+    if (missing.length > 0) {
+      console.error(`CSS 缺少被使用的类名：${missing.join(', ')}`);
       process.exit(1);
     }
     console.log(
-      `ok   preview-ui：CSS ${String(assets.css.length)} 字节，zh ${String(Object.keys(assets.zh).length)} 键，预览页 ${String(html.length)} 字节`,
+      `ok   preview-ui：${String(PREVIEW_TABS.length)} 个板块、${String(used.size)} 个类名、CSS ${String(css.length)} 字节`,
     );
   } else {
-    const server = createServer((_req, res) => {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(html);
+    const markup = renderOrExit({ tab: requestedTab });
+    const html = renderPreviewPage({
+      css,
+      markup,
+      initialTheme: process.argv.includes('--light') ? 'light' : 'dark',
+    });
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      response.end(html);
     });
     server.listen(0, '127.0.0.1', () => {
       const address = server.address();
       const port = typeof address === 'object' && address !== null ? address.port : 0;
-      console.log(`预览地址：http://127.0.0.1:${String(port)}/`);
+      console.log(`预览地址：http://127.0.0.1:${String(port)}/（板块 ${requestedTab}）`);
       console.log('按 Ctrl+C 退出。');
     });
   }
