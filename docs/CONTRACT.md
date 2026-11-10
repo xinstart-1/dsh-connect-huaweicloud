@@ -377,3 +377,21 @@ export interface Accounts {
 3. 「登录添加账号」按钮 → 调 `login-start` → 打开 `authorizeUrl` → 轮询 `login-status`
 4. 「同步本机客户端」按钮 → `sync-desktop`
 5. 账号池总开关 + 手动选号下拉（池关着时才显示）
+6. 板块导航横排一行（窗口窄了自动折行），当前板块用下划线标出；板块标签只在 `tabs` 里定义一次，内容区标题也读它
+7. 「模型」板块：两列模型卡片（名称 + 上下文/输出 + 是否支持图片），点一张调 `default-model`
+
+---
+
+## F. `host/runtime.ts` + `host/status.ts`（写者：pool）
+
+**目录顺序不变量**：`Runtime.catalog()` 返回的永远是「默认模型排最前」的视图。
+
+- 默认模型 id 存在 `PluginState.defaultModel`（`state.ts`，不走 settings）。
+- 排序只改顺序不改内容；id 不在目录里时返回原顺序（上游下架模型不是错误）。
+- `status()` 里的 `models` 与 `catalog()` **同一顺序**：界面第一张卡片 = 选择器第一项。
+- `default-model` 动作：`saveState({ defaultModel })` + `onCatalog(orderedCatalog())`，
+  让 adapter 重新注册模型——不重注册的话选择器的顺序不会跟着变。
+
+`StatusSnapshot` 新增/替换字段：
+- `models: readonly ModelView[]`（替换原 `modelCount: number`）
+- `defaultModel?: string`（没选过时缺省；界面把目录第一条当默认）

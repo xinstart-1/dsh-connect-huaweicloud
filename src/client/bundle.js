@@ -57,14 +57,15 @@
     '.dshc-version{font-size:11px;line-height:18px;font-weight:400;color:var(--dsw-alias-label-tertiary)}',
     '.dshc-desc{grid-column:1/-1;margin:6px 0 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
 
-    /* 两栏：104px 竖排导航 + 右侧内容；容器更窄时内容整块换行到导航下方。 */
-    '.dshc-body{display:flex;flex-wrap:wrap;align-items:flex-start;gap:16px;min-width:0}',
-    '.dshc-nav{flex:0 0 104px;display:flex;flex-direction:column;gap:1px;padding:5px;border-radius:10px;background:var(--dsw-alias-bg-multi-select)}',
-    '.dshc-nav-item{display:flex;align-items:center;height:30px;padding:0 9px;border:0;border-radius:7px;background:transparent;font:inherit;font-size:13px;line-height:18px;font-weight:400;color:var(--dsw-alias-label-secondary);text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background .12s ease,color .12s ease}',
+    /* 单栏：顶部一行横向板块导航，下面当前板块的内容；窗口窄了导航自动折行。 */
+    '.dshc-body{display:flex;flex-direction:column;gap:16px;min-width:0}',
+    /* 导航是「下划线标签页」：文字等分铺满一行，选中项用品牌色下划线，线压在下边框上。 */
+    '.dshc-nav{display:flex;flex-direction:row;flex-wrap:wrap;justify-content:space-between;gap:0 18px;padding:0 2px;border-bottom:1px solid var(--dsw-alias-border-l1)}',
+    '.dshc-nav-item{display:flex;align-items:center;height:32px;padding:0 1px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:transparent;font:inherit;font-size:13px;line-height:18px;font-weight:400;color:var(--dsw-alias-label-secondary);text-align:center;cursor:pointer;white-space:nowrap;transition:color .12s ease,border-color .12s ease}',
     '.dshc-nav-item:hover{color:var(--dsw-alias-label-primary)}',
-    '.dshc-nav-item[aria-selected="true"]{background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-weight:500}',
+    '.dshc-nav-item[aria-selected="true"]{border-bottom-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-primary);font-weight:500}',
     '.dshc-nav-item:focus-visible{outline:2px solid var(--dsw-alias-link);outline-offset:1px}',
-    '.dshc-pane{flex:1 1 380px;min-width:0;display:flex;flex-direction:column;gap:8px}',
+    '.dshc-pane{min-width:0;display:flex;flex-direction:column;gap:8px}',
     '.dshc-pane-title{margin:0;font-size:14px;line-height:20px;font-weight:600;color:var(--dsw-alias-label-primary)}',
 
     /* 动作结果：成功用次级文字，失败用状态红。 */
@@ -75,6 +76,18 @@
     '.dshc-card{display:flex;flex-direction:column;min-width:0;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-multi-select);overflow:hidden}',
     /* 卡片内相邻两行之间画线；线在卡片内部，卡片外不出现。 */
     '.dshc-card>*+*{border-top:1px solid var(--dsw-alias-border-l1)}',
+
+    /* 模型目录：两列卡片，选中项用品牌色描边 + 右上角勾。 */
+    '.dshc-card[data-layout="grid"]{padding:8px}',
+    '.dshc-models{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}',
+    '.dshc-model{position:relative;display:flex;flex-direction:column;gap:2px;min-width:0;padding:9px 11px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);font:inherit;text-align:left;cursor:pointer;transition:border-color .12s ease,background .12s ease}',
+    '.dshc-model:hover:not(:disabled){border-color:var(--dsw-alias-brand-primary)}',
+    '.dshc-model:disabled{opacity:.55;cursor:default}',
+    '.dshc-model[aria-checked="true"]{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-multi-select)}',
+    '.dshc-model:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
+    '.dshc-model-name{padding-right:16px;font-size:13px;line-height:18px;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.dshc-model-meta{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}',
+    '.dshc-model-check{position:absolute;top:9px;right:9px;width:13px;height:13px;color:var(--dsw-alias-brand-primary)}',
 
     /* 卡片里的行：左标签（可带说明）/ 右控件。 */
     '.dshc-row{display:flex;align-items:center;gap:10px;min-width:0;padding:12px 14px;min-height:48px}',
@@ -186,6 +199,17 @@
     selectHint: '池关着时生效。',
     selectNone: '（未选定）',
 
+    groupModels: '模型',
+    modelsLabel: '可用模型',
+    modelsHint: '点一张卡片设为默认：插件把它排到目录最前，DSH 模型选择器就默认落在它上面。',
+    modelsEmpty: '目录还是空的：先在「账号」里加一个账号，或去「其它」点刷新。',
+    autoRotateLabel: '开启自动轮换',
+    autoRotateHintOn: '开着时由排序决定用哪个账号：可用优先 → 快过期先花 → 积分高。',
+    autoRotateHintOff: '关着时只用「账号池」里手动选定的那个账号，失败如实报错。',
+    modelContext: '上下文 {value}',
+    modelOutput: '输出 {value}',
+    modelVision: '支持图片',
+
     groupOther: '其它',
     quotaLabel: '显示额度读数',
     quotaHint: '额度来自本机客户端控制面；没有客户端时不显示。',
@@ -263,6 +287,17 @@
     selectLabel: 'Account to use',
     selectHint: 'Takes effect while the pool is off.',
     selectNone: '(none selected)',
+
+    groupModels: 'Models',
+    modelsLabel: 'Available models',
+    modelsHint: 'Click a card to make it the default: the plugin puts it first in the catalog, so the DSH model picker lands on it.',
+    modelsEmpty: 'The catalog is still empty: add an account under Accounts, or use Other → Refresh.',
+    autoRotateLabel: 'Auto-rotate accounts',
+    autoRotateHintOn: 'While on, ranking decides which account is used: usable first → expiring soon first → higher quota.',
+    autoRotateHintOff: 'While off, only the account selected in Account pool is used; failures are reported as-is.',
+    modelContext: 'context {value}',
+    modelOutput: 'output {value}',
+    modelVision: 'images',
 
     groupOther: 'Other',
     quotaLabel: 'Show quota',
@@ -464,6 +499,24 @@
         if (typeof account.label === 'string' && account.label !== '') return account.label;
         if (typeof account.userName === 'string' && account.userName !== '') return account.userName;
         return String(account.id || '').slice(-8);
+      }
+
+      /** 上下文档位缩成 1M / 131k：卡片一行放得下，也不失真。 */
+      function compactCount(value) {
+        if (typeof value !== 'number' || !isFinite(value) || value <= 0) return '—';
+        if (value >= 1000000) return String(Math.round(value / 100000) / 10) + 'M';
+        if (value >= 1000) return String(Math.round(value / 1000)) + 'k';
+        return String(value);
+      }
+
+      /** 模型卡片副标题：上下文 · 输出 ·（支持图片时）图片。 */
+      function modelMetaText(model, t) {
+        var parts = [
+          format(t('modelContext'), { value: compactCount(model.contextWindow) }),
+          format(t('modelOutput'), { value: compactCount(model.maxTokens) })
+        ];
+        if (model.supportsImages === true) parts.push(t('modelVision'));
+        return parts.join(' · ');
       }
 
       function sourceText(account, t) {
@@ -695,6 +748,25 @@
         var selectedId = view === undefined ? undefined : view.selectedId;
         var activeId = view === undefined ? undefined : view.activeId;
 
+        /* 模型目录：宿主的数组不可信（热重载期间可能还停在旧形状），逐条挑出 id 合法的。 */
+        var models = [];
+        if (view !== undefined && Array.isArray(view.models)) {
+          view.models.forEach(function (model) {
+            if (model !== null && typeof model === 'object' && typeof model.id === 'string' && model.id !== '') {
+              models.push(model);
+            }
+          });
+        }
+        var defaultModelId;
+        if (view !== undefined && typeof view.defaultModel === 'string' && view.defaultModel !== '') {
+          defaultModelId = view.defaultModel;
+        }
+        // 记着的默认模型被上游换掉了：退回目录第一条（它本来就是「不动选择器时的那个」）。
+        if (defaultModelId !== undefined && !models.some(function (model) { return model.id === defaultModelId; })) {
+          defaultModelId = undefined;
+        }
+        if (defaultModelId === undefined && models.length > 0) defaultModelId = models[0].id;
+
         /** 统一处理动作：置忙、发请求、落提示、刷新。 */
         function run(action, body, successText) {
           setBusy(true);
@@ -763,6 +835,7 @@
           { id: 'login', label: t('groupLogin') },
           { id: 'accounts', label: t('groupAccounts') },
           { id: 'pool', label: t('groupPool') },
+          { id: 'models', label: t('groupModels') },
           { id: 'other', label: t('groupOther') }
         ];
         var activeTabIndex = 0;
@@ -882,6 +955,65 @@
                 }),
             poolEmpty ? h(NoteRow, { key: 'empty', tone: 'warn', text: t('poolEmptyMembers') }) : null
           ];
+        } else if (activeTab === 'models') {
+          paneRows = [
+            h(SwitchRow, {
+              key: 'rotate',
+              label: t('autoRotateLabel'),
+              hint: poolEnabled ? t('autoRotateHintOn') : t('autoRotateHintOff'),
+              checked: poolEnabled,
+              disabled: busy,
+              onChange: function (next) { void run('settings', { poolEnabled: next }); }
+            }),
+            h(NoteRow, { key: 'hint', text: t('modelsHint') })
+          ];
+          if (models.length === 0) {
+            paneRows.push(h(NoteRow, { key: 'empty', text: t('modelsEmpty') }));
+          } else {
+            paneRows.push(h('div', {
+              key: 'grid',
+              className: 'dshc-card',
+              'data-layout': 'grid',
+              role: 'radiogroup',
+              'aria-label': t('modelsLabel')
+            },
+              h('div', { className: 'dshc-models' },
+                models.map(function (model) {
+                  var selected = model.id === defaultModelId;
+                  var name = typeof model.name === 'string' && model.name !== '' ? model.name : model.id;
+                  return h('button', {
+                    key: model.id,
+                    type: 'button',
+                    role: 'radio',
+                    className: 'dshc-model',
+                    'aria-checked': selected ? 'true' : 'false',
+                    title: model.id,
+                    disabled: busy,
+                    onClick: function () { void run('default-model', { modelId: model.id }); }
+                  },
+                    h('span', { className: 'dshc-model-name' }, name),
+                    h('span', { className: 'dshc-model-meta' }, modelMetaText(model, t)),
+                    selected ? h('svg', {
+                      className: 'dshc-model-check',
+                      width: 13,
+                      height: 13,
+                      viewBox: '0 0 16 16',
+                      fill: 'none',
+                      'aria-hidden': 'true'
+                    },
+                      h('path', {
+                        d: 'M3.2 8.5l3.1 3.1 6.5-7',
+                        stroke: 'currentColor',
+                        strokeWidth: 1.8,
+                        strokeLinecap: 'round',
+                        strokeLinejoin: 'round'
+                      })
+                    ) : null
+                  );
+                })
+              )
+            ));
+          }
         } else if (activeTab === 'other') {
           paneRows = [
             h(Row, {
@@ -924,7 +1056,7 @@
             version: view !== undefined ? view.version : undefined,
             desc: format(t('statusLine'), {
               count: accounts.length,
-              models: view !== undefined && typeof view.modelCount === 'number' ? view.modelCount : 0
+              models: models.length
             })
           }),
 
@@ -932,7 +1064,7 @@
             h('div', {
               className: 'dshc-nav',
               role: 'tablist',
-              'aria-orientation': 'vertical',
+              'aria-orientation': 'horizontal',
               onKeyDown: onNavKeyDown
             },
               tabs.map(function (tab, index) {

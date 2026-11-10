@@ -50,6 +50,13 @@ export interface PluginState {
   pollIntervalMs: number;
   /** 卡片是否显示额度读数。 */
   showQuota: boolean;
+  /**
+   * 默认模型 id。
+   *
+   * 只影响目录顺序：插件把它排到目录最前，DSH 的模型选择器因此默认落在它上面。
+   * 上游目录里查不到这个 id 时按原顺序，不报错，也不清掉记录——上游目录会变。
+   */
+  defaultModel?: string;
 }
 
 /** 缺省状态。 */
@@ -75,11 +82,13 @@ function normalize(raw: unknown): PluginState {
     : [];
   const poll = record['pollIntervalMs'];
   const selectedId = record['selectedId'];
+  const defaultModel = record['defaultModel'];
   return {
     schemaVersion: 1,
     accountPoolEnabled: record['accountPoolEnabled'] === true,
     enabledAccounts: [...new Set(members)],
     ...(typeof selectedId === 'string' && selectedId !== '' ? { selectedId } : {}),
+    ...(typeof defaultModel === 'string' && defaultModel !== '' ? { defaultModel } : {}),
     pollIntervalMs:
       typeof poll === 'number' && POLL_INTERVAL_CHOICES.includes(poll) ? poll : DEFAULT_STATE.pollIntervalMs,
     showQuota: record['showQuota'] !== false,

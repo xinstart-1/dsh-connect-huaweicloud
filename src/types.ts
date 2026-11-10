@@ -175,6 +175,16 @@ export type LoginErrorCode =
   | 'cancelled'
   | 'unknown';
 
+/** 目录里一个模型的展示数据。字段与上游 `GatewayModel` 同形，但这里是界面的契约。 */
+export interface ModelView {
+  readonly id: string;
+  /** 展示名；上游不给人类可读名时等于 `id`。 */
+  readonly name: string;
+  readonly contextWindow: number;
+  readonly maxTokens: number;
+  readonly supportsImages: boolean;
+}
+
 /** 宿主返回给浏览器半侧的状态快照。 */
 export interface StatusSnapshot {
   readonly version: string;
@@ -190,8 +200,10 @@ export interface StatusSnapshot {
   readonly desktopDetected: boolean;
   /** 桌面端探测不到时的人话原因。 */
   readonly desktopReason?: string;
-  /** 目录里的模型数量；空目录意味着没有任何可用凭据。 */
-  readonly modelCount: number;
+  /** 目录里的模型，已按默认模型排到最前。空目录也至少有兜底表。 */
+  readonly models: readonly ModelView[];
+  /** 用户选定的默认模型 id；没选过时缺省，界面把目录第一条当默认。 */
+  readonly defaultModel?: string;
 }
 
 /** 动作入口的白名单联合；路由层据此拒绝任意调用。 */
@@ -205,6 +217,7 @@ export type HostAction =
   | 'remove-account'
   | 'members'
   | 'settings'
+  | 'default-model'
   | 'test-account';
 
 /** 动作的统一返回形状。 */

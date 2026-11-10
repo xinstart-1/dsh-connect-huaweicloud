@@ -11,7 +11,7 @@
  */
 
 import { VERSION } from '../constants.ts';
-import type { AccountView, QuotaReading, StatusSnapshot, StoredAccount } from '../types.ts';
+import type { AccountView, ModelView, QuotaReading, StatusSnapshot, StoredAccount } from '../types.ts';
 import type { Accounts } from './accounts.ts';
 import type { LoginManager } from './login.ts';
 
@@ -25,11 +25,10 @@ export interface StatusDeps {
     readonly accountPoolEnabled: boolean;
     readonly enabledAccounts: readonly string[];
     readonly selectedId?: string;
+    readonly defaultModel?: string;
   };
   /** 桌面端探测结果；由 runtime 缓存后传进来。 */
   readonly desktop: () => { readonly installed: boolean; readonly reason?: string };
-  /** 当前目录里的模型数；空目录意味着没有任何可用凭据。 */
-  readonly modelCount: () => number;
   /** 本轮请求实际在用的账号 id。 */
   readonly activeId: () => string | undefined;
   /** 额度读数；`showQuota` 为 false 时不该被调用。 */
@@ -42,7 +41,8 @@ export interface StatusInput {
   readonly accounts: readonly StoredAccount[];
   readonly activeId?: string;
   readonly desktop: { readonly installed: boolean; readonly reason?: string };
-  readonly modelCount: number;
+  /** 当前可见目录，调用方已按默认模型排好序。 */
+  readonly models: readonly ModelView[];
 }
 
 /**
@@ -101,7 +101,8 @@ export function createStatus(deps: StatusDeps): (input: StatusInput) => Promise<
       login: deps.login.status(),
       desktopDetected: input.desktop.installed,
       ...(input.desktop.reason === undefined ? {} : { desktopReason: input.desktop.reason }),
-      modelCount: input.modelCount,
+      models: input.models,
+      ...(state.defaultModel === undefined ? {} : { defaultModel: state.defaultModel }),
     };
   };
 }

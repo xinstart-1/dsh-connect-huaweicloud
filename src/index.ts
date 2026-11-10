@@ -136,6 +136,8 @@ export async function apply(ctx: Context, rawConfig: HuaweiCloudConfig): Promise
   let shim: ShimHandle | undefined;
   let runtime: Runtime | undefined;
   let adapter: ReturnType<typeof createHuaweiCloudAdapter> | undefined;
+  /** adapter 注册的替换口：目录顺序变了要让它再广播一次（见 onCatalog）。 */
+  let announceCatalog: (() => void) | undefined;
   /** 本轮请求实际在用的账号；由 shim 的成功/换号回调更新。 */
   let activeAccountId: string | undefined;
   let disposed = false;
@@ -146,7 +148,6 @@ export async function apply(ctx: Context, rawConfig: HuaweiCloudConfig): Promise
     listAccounts: () => vault.list(),
     readState: () => pluginState,
     desktop: () => runtime?.desktop() ?? { installed: false, reason: 'desktop-missing' },
-    modelCount: () => runtime?.catalog().length ?? 0,
     activeId: () => activeAccountId,
     quotaOf: (id) => runtime?.quotaOf(id),
     showQuota: () => pluginState.showQuota,
@@ -166,7 +167,12 @@ export async function apply(ctx: Context, rawConfig: HuaweiCloudConfig): Promise
     buildStatus: (input) => buildStatus(input),
     warn,
     onCatalog: () => {
-      adapter?.invalidate();
+      if (adapter === undefined) return;
+      // 顺序变了要两步：先让 provider 快照重建（新顺序），再 replace 一次把
+      // `llm/adapters-updated` 广播出去 —— 界面监听这个事件才会重新拉目录，
+      // 选择器的顺序才会当场跟着变，否则要等下次启动。
+      adapter.invalidate();
+      announceCatalog?.();
     },
     onActiveChange: (id) => {
       activeAccountId = id;
@@ -213,7 +219,11 @@ export async function apply(ctx: Context, rawConfig: HuaweiCloudConfig): Promise
     token: () => shim?.token ?? '',
   });
 
-  const releaseAdapter = ctx.llm.registerAdapter([PROVIDER], adapter.adapter);
+  const adapterRegistration = ctx.llm.registerAdapter([PROVIDER], adapter.adapter);
+  announceCatalog = () => {
+    // 路由集合没变，但 replace 会把 `llm/adapters-updated` 广播出去。
+    adapterRegistration.replace([PROVIDER]);
+  };
   const releaseDirectory = ctx.llm.registerConfigurableProviders([
     {
       provider: PROVIDER,
@@ -242,7 +252,7 @@ export async function apply(ctx: Context, rawConfig: HuaweiCloudConfig): Promise
     runtime?.dispose();
     accounts.dispose();
     releaseDirectory();
-    releaseAdapter();
+    adapterRegistration();
     const closing = shim?.close();
     shim = undefined;
     adapter = undefined;

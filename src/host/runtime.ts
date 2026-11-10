@@ -16,6 +16,7 @@
 import type { DesktopProbe } from '../credentials/probe.ts';
 import type { Vault } from '../credentials/vault.ts';
 import type { GatewayModel } from '../protocol/client.ts';
+import type { PluginState } from '../state.ts';
 import type {
   ActionResult,
   GatewayCredential,
@@ -28,6 +29,7 @@ import type { Accounts } from './accounts.ts';
 import type { LoginManager } from './login.ts';
 import { pickAccount } from './pool.ts';
 import type { QuotaReader } from './quota.ts';
+import type { StatusInput } from './status.ts';
 
 /** 兜底目录：没有任何可用凭据时也让分组可见（选中会报错，但比空分组好提示）。 */
 export const FALLBACK_MODELS: readonly GatewayModel[] = [
@@ -59,26 +61,12 @@ export interface RuntimeOptions {
   /** 拉一次模型目录；失败抛错。 */
   readonly listModels: (gateway: GatewayCredential) => Promise<GatewayModel[]>;
   /** 读管理状态。 */
-  readonly readState: () => {
-    readonly accountPoolEnabled: boolean;
-    readonly enabledAccounts: readonly string[];
-    readonly selectedId?: string;
-    readonly showQuota: boolean;
-  };
-  readonly saveState: (patch: {
-    accountPoolEnabled?: boolean;
-    enabledAccounts?: string[];
-    selectedId?: string;
-  }) => Promise<void>;
+  readonly readState: () => PluginState;
+  readonly saveState: (patch: Partial<PluginState>) => Promise<void>;
   /** 探测本机桌面端。 */
   readonly probeDesktop: () => Promise<DesktopProbe>;
   /** 构建状态快照。 */
-  readonly buildStatus: (input: {
-    accounts: readonly StoredAccount[];
-    activeId?: string;
-    desktop: DesktopProbe;
-    modelCount: number;
-  }) => Promise<StatusSnapshot>;
+  readonly buildStatus: (input: StatusInput) => Promise<StatusSnapshot>;
   readonly warn: (message: string) => void;
   /** 目录变化后通知 adapter 重建 profiles。 */
   readonly onCatalog?: (models: readonly GatewayModel[]) => void;
@@ -128,6 +116,30 @@ function boolOf(body: Record<string, unknown>, key: string): boolean | undefined
 }
 
 /**
+ * 把默认模型排到目录最前；只改顺序、不改内容。
+ *
+ * DSH 的模型选择器按 adapter 声明的顺序列出（适配层自己声明「adapter-preferred
+ * order」），所以「默认模型」在这套架构里唯一能落地的位置就是目录顺序：把选中的
+ * 那条放第一行，选择器打开时默认落在它上面。目录里查不到这个 id（模型被下架/改名）
+ * 时按原顺序，**不报错**——上游目录本来就会变。
+ *
+ * @param models - 上游目录（顺序有意义）。
+ * @param defaultId - 用户选定的默认模型 id；没选过是 `undefined`。
+ * @returns 默认模型在前的目录（已经是第一位时原样返回同一个数组）。
+ */
+export function orderCatalog(
+  models: readonly GatewayModel[],
+  defaultId: string | undefined,
+): readonly GatewayModel[] {
+  if (defaultId === undefined) return models;
+  const index = models.findIndex((entry) => entry.id === defaultId);
+  if (index <= 0) return models;
+  const head = models[index];
+  if (head === undefined) return models;
+  return [head, ...models.slice(0, index), ...models.slice(index + 1)];
+}
+
+/**
  * 建运行时。
  *
  * @param options - 账号、登录、额度、目录与状态读写。
@@ -147,8 +159,14 @@ export function createRuntime(options: RuntimeOptions): Runtime {
   const setCatalog = (next: readonly GatewayModel[]): void => {
     if (next.length === 0) return;
     catalog = next;
-    options.onCatalog?.(catalog);
+    options.onCatalog?.(orderedCatalog());
   };
+
+  /**
+   * 对外可见的目录：用户选定的默认模型排到最前（纯函数见 {@link orderCatalog}）。
+   */
+  const orderedCatalog = (): readonly GatewayModel[] =>
+    orderCatalog(catalog, options.readState().defaultModel);
 
   /**
    * 按优先级列出可尝试的账号 id。
@@ -217,7 +235,7 @@ export function createRuntime(options: RuntimeOptions): Runtime {
       accounts: stored,
       ...(activeId === undefined ? {} : { activeId }),
       desktop: probed,
-      modelCount: catalog.length,
+      models: orderedCatalog(),
     });
   };
 
@@ -330,6 +348,15 @@ export function createRuntime(options: RuntimeOptions): Runtime {
           return { ok: true, status: await statusOf() };
         }
 
+        case 'default-model': {
+          const modelId = textOf(body, 'modelId');
+          if (modelId === undefined) return { ok: false, message: '缺少 modelId' };
+          await options.saveState({ defaultModel: modelId });
+          // 目录顺序变了：让 adapter 重新注册，DSH 的模型选择器才会跟着换默认项。
+          options.onCatalog?.(orderedCatalog());
+          return { ok: true, message: '已设为默认模型', status: await statusOf() };
+        }
+
         case 'test-account': {
           const id = textOf(body, 'accountId');
           if (id === undefined) return { ok: false, message: '缺少 accountId' };
@@ -362,7 +389,7 @@ export function createRuntime(options: RuntimeOptions): Runtime {
     },
 
     catalog() {
-      return catalog;
+      return orderedCatalog();
     },
 
     desktop() {
