@@ -180,13 +180,19 @@ export interface ModelView {
   readonly id: string;
   /** 展示名；上游不给人类可读名时等于 `id`。 */
   readonly name: string;
+  /** 果办目录里的人类可读名（`DeepSeek-V4.1-Flash-1017`）。 */
+  readonly displayName?: string;
   /**
-   * 上下文/输出档位：上游 `/models` 不返回它们，这里是**本地给 DSH 做预算的兜底值**，
-   * 界面不再展示（不编造「上游说 1M」这种读数）。
+   * 上下文窗口（token）。果办目录给了就用它的（`1M` / `198K`），没给才用本地兜底值
+   * —— 兜底值只用于 DSH 侧预算。
    */
   readonly contextWindow: number;
   readonly maxTokens: number;
   readonly supportsImages: boolean;
+  /** 果办目录的 `isReasoning`：为 true 时 DSH 的思考档位选择器才会出现。 */
+  readonly supportsReasoning?: boolean;
+  /** 消费倍率（本机控制面）；界面把它并在名字后面（`·0.18x`）。 */
+  readonly coefficient?: number;
   /** 用户是否勾选了它：只有勾上的才会出现在 DSH 的模型选择器里。 */
   readonly enabled: boolean;
 }

@@ -121,10 +121,6 @@
     '.dshc-model[data-enabled="false"] .dshc-model-name{font-weight:400;color:var(--dsw-alias-label-secondary)}',
     '.dshc-model-id{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
     '.dshc-model-state{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
-    /* 倍率小胶囊：和选择器里的徽标同一套读数（<1 蓝、>1 橙），一眼看出贵不贵。 */
-    '.dshc-rate{flex:none;padding:0 6px;border-radius:999px;background:var(--dsw-alias-bg-multi-select);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--dsw-alias-label-secondary)}',
-    '.dshc-rate[data-tone="info"]{color:var(--dsw-alias-link)}',
-    '.dshc-rate[data-tone="warning"]{color:var(--dsw-alias-state-warn-primary)}',
 
     /* 勾选框：原生控件，只统一尺寸与主色。 */
     '.dshc-check{flex:none;width:15px;height:15px;margin:0;accent-color:var(--dsw-alias-brand-primary);cursor:pointer}',
@@ -234,6 +230,7 @@
     modelStateOn: '已启用',
     modelStateOff: '已停用',
     modelRate: '倍率 {value}（来自本机客户端控制面）',
+    modelReasoning: '深度思考',
     modelsEmpty: '目录还是空的：模型只从果办上游 /models 取，先确认「账号」里有可用账号，再回「账号」板块点「重新读取状态」。',
     hostStale: 'DSH 里还跑着旧版宿主（v{version}），页面已是新版：勾选这类新动作会被它拒绝。完全退出 DSH（含托盘图标）再启动一次即可。',
 
@@ -323,6 +320,7 @@
     modelStateOn: 'Enabled',
     modelStateOff: 'Disabled',
     modelRate: 'rate {value} (from the local client control plane)',
+    modelReasoning: 'reasoning',
     modelsEmpty: 'The catalog is still empty: models come only from the upstream /models call. Check that Accounts has a usable account, then press Reload status on the Accounts tab.',
     hostStale: 'DSH is still running an old host (v{version}) while the page is new, so new actions like checking models get rejected. Quit DSH completely (tray included) and start it again.',
 
@@ -519,6 +517,14 @@
           return format(t('quotaOnlyRemaining'), { remaining: numberText(quota.remaining) });
         }
         return t('quotaUnknown');
+      }
+
+      /** 上下文窗口压成 `1M` / `198K`；没有读数返回 undefined（不写「未知」占位）。 */
+      function compactWindow(tokens) {
+        if (typeof tokens !== 'number' || !isFinite(tokens) || tokens <= 0) return undefined;
+        if (tokens >= 1048576) return String(Number((tokens / 1048576).toFixed(1))) + 'M';
+        if (tokens >= 1024) return String(Math.round(tokens / 1024)) + 'K';
+        return String(tokens);
       }
 
       /** 账号名：优先展示名，其次 userName，最后 id 尾部。 */
@@ -930,39 +936,43 @@
           models.forEach(function (model) { if (model.enabled !== false) checkedCount += 1; });
           var modelRows = models.map(function (model) {
             var enabled = model.enabled !== false;
-            var name = typeof model.name === 'string' && model.name !== '' ? model.name : model.id;
-            /* 倍率来自本机控制面（`coefficient`）；缺失就是没有读数，不显示 0 或「—」占位。 */
+            var displayName = typeof model.displayName === 'string' && model.displayName !== ''
+              ? model.displayName
+              : (typeof model.name === 'string' && model.name !== '' ? model.name : model.id);
+            /* 倍率来自本机控制面（`coefficient`）；缺失就是没有读数，不占位也不显示 0。 */
             var coefficient = typeof model.coefficient === 'number' && isFinite(model.coefficient) && model.coefficient > 0
               ? model.coefficient
               : undefined;
-            var rateText = coefficient === undefined ? undefined : 'x' + String(Number(coefficient.toFixed(2)));
+            var label = coefficient === undefined
+              ? displayName
+              : displayName + ' ·' + String(Number(coefficient.toFixed(2))) + 'x';
+            /* 第二行：上游 id + 果办目录给的上下文窗口 + 是否支持深度思考（没有读数就不写）。 */
+            var meta = [model.id];
+            var context = compactWindow(model.contextWindow);
+            if (context !== undefined) meta.push(context);
+            if (model.supportsReasoning === true) meta.push(t('modelReasoning'));
             return h('label', {
               key: model.id,
               className: 'dshc-model',
               'data-enabled': enabled ? 'true' : 'false',
-              title: model.id
+              title: coefficient === undefined
+                ? model.id
+                : model.id + ' · ' + format(t('modelRate'), { value: String(Number(coefficient.toFixed(2))) + 'x' })
             },
               h('input', {
                 type: 'checkbox',
                 className: 'dshc-check',
                 checked: enabled,
                 disabled: busy || hostStale,
-                'aria-label': name,
+                'aria-label': label,
                 onChange: function () {
                   void run('toggle-model', { modelId: model.id, enabled: !enabled });
                 }
               }),
               h('span', { className: 'dshc-model-copy' },
-                h('span', { className: 'dshc-model-name' }, name),
-                h('span', { className: 'dshc-model-id' }, model.id)
+                h('span', { className: 'dshc-model-name' }, label),
+                h('span', { className: 'dshc-model-id' }, meta.join(' · '))
               ),
-              rateText === undefined
-                ? null
-                : h('span', {
-                    className: 'dshc-rate',
-                    'data-tone': coefficient < 1 ? 'info' : 'warning',
-                    title: format(t('modelRate'), { value: rateText })
-                  }, rateText),
               h('span', { className: 'dshc-model-state' }, enabled ? t('modelStateOn') : t('modelStateOff'))
             );
           });

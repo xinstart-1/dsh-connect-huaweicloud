@@ -26,10 +26,18 @@ export interface GatewayModel {
   readonly id: string;
   /** 展示名；与 `id` 相同，上游不给人类可读名。 */
   readonly name: string;
+  /** 果办目录里的人类可读名（`DeepSeek-V4.1-Flash-1017`）；设置页卡片用它当主标签。 */
+  readonly displayName?: string;
   readonly contextWindow: number;
   readonly maxTokens: number;
   /** 上游声明了模态就用它；否则按 id 猜（`vl` / `vision` / `multimodal`），猜不到按纯文本。 */
   readonly supportsImages: boolean;
+  /** 是否支持深度思考（果办目录 `isReasoning`）；缺省表示没读到，按不支持处理。 */
+  readonly supportsReasoning?: boolean;
+  /** `contextWindow` 是否来自果办目录（false/缺省 = 本地兜底值，界面不展示）。 */
+  readonly contextFromStudio?: boolean;
+  /** 消费倍率（本机控制面 `model-token-rates`）；读不到就没有这一项，界面不显示。 */
+  readonly coefficient?: number;
 }
 
 /** 各家 `/models` 里常见的上下文窗口字段名（OpenRouter / vLLM / 自建网关各有各的写法）。 */
@@ -154,8 +162,56 @@ export function clampRequestBody(body: unknown, model: GatewayModel): unknown {
   if (Array.isArray(messages)) {
     out['messages'] = messages.map((message) => rewriteMessage(message, model.supportsImages));
   }
+  applyThinkingGear(out);
   return out;
 }
+
+/**
+ * 果办的思考档位 → 真实请求参数。
+ *
+ * 果办的 relay 表里四档分别是：`fast` 关思考、`balanced` 开思考且 `reasoning_effort: medium`、
+ * `extreme` 开思考且 `reasoning_effort: high`、`auto` 只开思考不指定强度。pi-ai 侧只能发
+ * 一个字符串（`reasoning_effort`），所以 adapter 把档位名当值发出来，这里翻译成
+ * 果办真正认的 `thinking: {type}` + `reasoning_effort`。
+ *
+ * 不认识的档位原样保留：那可能是别的路由词汇，不该被我们改掉。
+ *
+ * @param out - 就地修改的请求体。
+ */
+export function applyThinkingGear(out: Record<string, unknown>): void {
+  const raw = out['reasoning_effort'];
+  if (typeof raw !== 'string') return;
+  const gear = GEAR_ALIASES[raw.trim().toLowerCase()];
+  if (gear === undefined) return;
+  if (gear === 'fast') {
+    out['thinking'] = { type: 'disabled' };
+    delete out['reasoning_effort'];
+    return;
+  }
+  out['thinking'] = { type: 'enabled' };
+  // auto 的含义是「只开思考、强度交给上游」，所以不补 effort；其余两档才写死强度。
+  if (gear === 'auto') {
+    delete out['reasoning_effort'];
+    return;
+  }
+  out['reasoning_effort'] = gear === 'extreme' ? 'high' : 'medium';
+}
+
+/**
+ * 档位词 → 果办四档。`auto` 只开思考不指定强度，因此不单独设 effort。
+ */
+const GEAR_ALIASES: Readonly<Record<string, 'fast' | 'balanced' | 'extreme' | 'auto'>> = {
+  fast: 'fast',
+  minimal: 'fast',
+  low: 'fast',
+  balanced: 'balanced',
+  medium: 'balanced',
+  extreme: 'extreme',
+  high: 'extreme',
+  xhigh: 'extreme',
+  max: 'extreme',
+  auto: 'auto',
+};
 
 /**
  * 发一次 HTTP 请求：超时只覆盖到响应头。

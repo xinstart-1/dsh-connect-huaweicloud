@@ -29,6 +29,8 @@ import { chatStream, clampRequestBody, listModels } from './protocol/client.ts';
 import { createAccounts } from './host/accounts.ts';
 import { createLoginManager } from './host/login.ts';
 import { createQuotaReader } from './host/quota.ts';
+import { createRatesReader } from './host/rates.ts';
+import { createStudioReader } from './host/studio.ts';
 import { createRuntime, type Runtime } from './host/runtime.ts';
 import { createStatus } from './host/status.ts';
 import { registerRoutes } from './host/routes.ts';
@@ -118,6 +120,8 @@ export async function apply(ctx: Context, rawConfig: HuaweiCloudConfig): Promise
   });
 
   const quota = createQuotaReader({ readSession: () => readLocalSession(), warn });
+  const rates = createRatesReader({ readSession: () => readLocalSession(), warn });
+  const studio = createStudioReader({ readSession: () => readLocalSession(), warn });
 
   const login = createLoginManager({
     start: () => startLogin(),
@@ -157,6 +161,8 @@ export async function apply(ctx: Context, rawConfig: HuaweiCloudConfig): Promise
     vault,
     login,
     quota,
+    rates,
+    studio,
     listModels: (gateway) => listModels(gateway),
     readState: () => pluginState,
     saveState: async (patch) => {

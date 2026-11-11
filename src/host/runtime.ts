@@ -30,6 +30,8 @@ import type { Accounts } from './accounts.ts';
 import type { LoginManager } from './login.ts';
 import { pickAccount } from './pool.ts';
 import type { QuotaReader } from './quota.ts';
+import type { RatesReader } from './rates.ts';
+import type { StudioReader } from './studio.ts';
 import type { StatusInput } from './status.ts';
 
 /** 桌面端探测结果的缓存时长：每次探测要起 PowerShell，约 400 ms。 */
@@ -41,6 +43,9 @@ export interface RuntimeOptions {
   readonly vault: Vault;
   readonly login: LoginManager;
   readonly quota: QuotaReader;
+  readonly rates: RatesReader;
+  /** 果办自己的模型目录读数（上下文窗口 / 是否支持深度思考）。 */
+  readonly studio: StudioReader;
   /** 拉一次模型目录；失败抛错。 */
   readonly listModels: (gateway: GatewayCredential) => Promise<GatewayModel[]>;
   /** 读管理状态。 */
@@ -121,6 +126,58 @@ export function filterEnabledModels(
   return kept.length > 0 ? kept : models;
 }
 
+/** 只接受控制面与目录的精确同名项，避免把倍率误贴到相近型号。 */
+export function withCoefficients(models: readonly GatewayModel[], rates: ReadonlyMap<string, number>): readonly GatewayModel[] {
+  if (rates.size === 0) return models;
+  let changed = false;
+  const result = models.map((model) => {
+    const coefficient = rates.get(model.id.trim());
+    if (coefficient === undefined) return model;
+    changed = true;
+    return { ...model, coefficient };
+  });
+  return changed ? result : models;
+}
+
+/**
+ * 把果办目录里的能力读数（展示名 / 上下文窗口 / 是否支持深度思考）贴到网关上拉到的模型上。
+ *
+ * 网关只给 id，所以这三项只能来自控制面；控制面没有的 id 保持网关原值（不猜）。
+ *
+ * @param models - 网关目录。
+ * @param studio - 果办目录读数。
+ * @returns 补齐后的目录；没有可用读数时原样返回同一个数组。
+ */
+export function withStudioCapabilities(
+  models: readonly GatewayModel[],
+  studio: ReadonlyMap<string, { displayName?: string; contextWindow?: number; supportsReasoning: boolean }>,
+): readonly GatewayModel[] {
+  if (studio.size === 0) return models;
+  let changed = false;
+  const result = models.map((model) => {
+    const entry = studio.get(model.id.trim());
+    if (entry === undefined) return model;
+    const next: GatewayModel = {
+      ...model,
+      ...(entry.displayName === undefined ? {} : { displayName: entry.displayName }),
+      ...(entry.contextWindow === undefined
+        ? {}
+        : { contextWindow: entry.contextWindow, contextFromStudio: true }),
+      ...(entry.supportsReasoning ? { supportsReasoning: true } : {}),
+    };
+    if (
+      next.displayName !== model.displayName ||
+      next.contextWindow !== model.contextWindow ||
+      next.supportsReasoning !== model.supportsReasoning ||
+      next.contextFromStudio !== model.contextFromStudio
+    ) {
+      changed = true;
+    }
+    return next;
+  });
+  return changed ? result : models;
+}
+
 /**
  * 建运行时。
  *
@@ -189,7 +246,10 @@ export function createRuntime(options: RuntimeOptions): Runtime {
       const gateway = await options.accounts.gatewayOf(id).catch(() => undefined);
       if (gateway === undefined) continue;
       try {
-        setCatalog(await options.listModels(gateway));
+        const models = await options.listModels(gateway);
+        // 两路控制面读数并行取：倍率（计费）与能力（上下文窗口 / 推理），互不依赖。
+        const [rates, studio] = await Promise.all([options.rates.read(), options.studio.read()]);
+        setCatalog(withCoefficients(withStudioCapabilities(models, studio), rates));
         return undefined;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);

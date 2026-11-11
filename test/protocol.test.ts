@@ -274,3 +274,49 @@ describe('错误分类', () => {
     assert.ok(result.message.includes('ModelArts.81001'), `消息应含上游 code，实际 ${result.message}`);
   });
 });
+
+describe('思考档位下发', () => {
+  const text = (body: Record<string, unknown>): Record<string, unknown> =>
+    clampRequestBody(body, { id: 'glm-5.3', name: 'glm-5.3', contextWindow: 1_048_576, maxTokens: 131_072, supportsImages: false }) as Record<string, unknown>;
+
+  test('fast 档：关思考、不发 reasoning_effort', () => {
+    const out = text({ model: 'glm-5.3', reasoning_effort: 'fast', messages: [] });
+    assert.deepEqual(out['thinking'], { type: 'disabled' });
+    assert.equal(out['reasoning_effort'], undefined);
+  });
+
+  test('balanced 档：开思考 + medium', () => {
+    const out = text({ model: 'glm-5.3', reasoning_effort: 'balanced', messages: [] });
+    assert.deepEqual(out['thinking'], { type: 'enabled' });
+    assert.equal(out['reasoning_effort'], 'medium');
+  });
+
+  test('extreme 档：开思考 + high', () => {
+    const out = text({ model: 'glm-5.3', reasoning_effort: 'extreme', messages: [] });
+    assert.deepEqual(out['thinking'], { type: 'enabled' });
+    assert.equal(out['reasoning_effort'], 'high');
+  });
+
+  test('pi 的原生档位名也能翻成档位（low / medium / high）', () => {
+    assert.deepEqual(text({ model: 'x', reasoning_effort: 'low', messages: [] })['thinking'], { type: 'disabled' });
+    assert.equal(text({ model: 'x', reasoning_effort: 'high', messages: [] })['reasoning_effort'], 'high');
+  });
+
+  test('auto 档只开思考，不指定强度', () => {
+    const out = text({ model: 'glm-5.3', reasoning_effort: 'auto', messages: [] });
+    assert.deepEqual(out['thinking'], { type: 'enabled' });
+    assert.equal(out['reasoning_effort'], undefined, 'auto 由上游决定强度，不该写死');
+  });
+
+  test('不认识的档位原样保留（可能是别的路由词汇）', () => {
+    const out = text({ model: 'x', reasoning_effort: 'turbo', messages: [] });
+    assert.equal(out['reasoning_effort'], 'turbo');
+    assert.equal(out['thinking'], undefined);
+  });
+
+  test('没有 reasoning_effort 时不动请求体', () => {
+    const out = text({ model: 'x', messages: [] });
+    assert.equal(out['thinking'], undefined);
+    assert.equal(out['reasoning_effort'], undefined);
+  });
+});

@@ -112,9 +112,17 @@ refresh_token 签发时就和那把公钥绑定，私钥丢了只能重新登录
 
 ### 勾选哪些模型
 
-模型卡片里还会显示**倍率**（`x0.18` 这种小胶囊）：读数来自本机客户端的订阅控制面
-（`/api/subscription/model-token-rates`），不是模型网关给的；读不到就不显示。同一个倍率
-也会作为徽标出现在 DSH 的模型选择器里——折扣用蓝、加价用橙，倍率 1 不占位置。
+模型卡片与模型选择器里的名字会带**倍率**（`DeepSeek-V4.1-Flash ·0.18x`）：读数来自本机
+客户端的订阅控制面（`/api/subscription/model-token-rates`），不是模型网关给的；读不到就
+只是一个干净的名字，不留占位符。
+
+**上下文窗口与深度思考**也来自果办自己的模型目录（控制面 `POST /api/maas-studio-models`
+的 `contextLength` / `isReasoning`），不再用本地常量冒充：`1M` / `512K` / `198K` 是果办
+给的读数，说明行写「上下文 1M · 深度思考」。果办目录没覆盖到的模型不写这两项。
+
+**思考档位**按果办 relay 表翻译：`fast` 关思考、`balanced` 开思考 + `reasoning_effort:
+medium`、`extreme` 开思考 + `high`、`auto` 只开思考。DSH 侧选档位时，插件把档位名翻成
+果办真正认的 `thinking: {type}` + `reasoning_effort`，两端都不硬编码强度。
 
 「模型」板块列出上游 `/models` 返回的全部模型（卡片只显示模型名——上下文/输出这些上游不返回的读数不编造、不上界面），每张右上角一个勾选框：
 

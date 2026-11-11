@@ -10,7 +10,7 @@
  */
 
 import { PiAiAdapter, type PiAiAdapterOptions, type ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai';
-import { resolveRetryPolicy, type LlmModelBadge, type LlmModelInfo } from '@deepseek-ai/dsh-llm';
+import { resolveRetryPolicy, type LlmModelInfo } from '@deepseek-ai/dsh-llm';
 import { createProvider, type Model, type Provider } from '@earendil-works/pi-ai';
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
 import { DISPLAY_NAME, PROVIDER, REQUEST_IMAGE_BUDGETS, STREAM_IDLE_TIMEOUT_MS } from '../constants.ts';
@@ -27,13 +27,30 @@ const NO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
  * 200」证明不了它被真正执行。因此这里不声明任何档位，只在模型自身声明 reasoning 时把
  * 开关打开 —— 宁可没有档位控制，也不给几个看起来能用、实际被忽略的选项。
  */
-const THINKING_LEVELS = { low: 'low', medium: 'medium', high: 'high' } as const;
+/**
+ * pi 的思考档位 → 果办的档位关键字（`fast` / `balanced` / `extreme`）。
+ *
+ * 果办自己的四档是 auto / 快速 / 均衡 / 极致，思考参数写在它的 relay 表里：
+ * fast 关思考、balanced 开思考且 `reasoning_effort: medium`、extreme 开思考且 high。
+ * 这里只做「档位名」映射，真正的参数由 shim 按同一张表翻译 —— 两端都不硬编码强度。
+ * 非推理模型不挂这张表，选择器里就不会出现没有意义的档位。
+ */
+const GEAR_BY_LEVEL = {
+  off: 'fast',
+  minimal: 'fast',
+  low: 'fast',
+  medium: 'balanced',
+  high: 'extreme',
+  xhigh: 'extreme',
+  max: 'extreme',
+} as const;
 
 /** 把一个目录条目变成 pi-ai 的 chat model。 */
 function toPiModel(info: GatewayModel, baseUrl: string): Model<'openai-completions'> {
+  const reasoning = info.supportsReasoning === true;
   return {
     id: info.id,
-    name: info.name,
+    name: catalogName(info),
     api: 'openai-completions',
     provider: PROVIDER,
     baseUrl,
@@ -41,7 +58,8 @@ function toPiModel(info: GatewayModel, baseUrl: string): Model<'openai-completio
     cost: NO_COST,
     contextWindow: info.contextWindow,
     maxTokens: info.maxTokens,
-    reasoning: false,
+    reasoning,
+    ...(reasoning ? { thinkingLevelMap: { ...GEAR_BY_LEVEL } } : {}),
   };
 }
 
@@ -138,7 +156,7 @@ export function createHuaweiCloudAdapter(options: AdapterOptions): HuaweiCloudAd
    */
   const baseListModels = adapter.listModels.bind(adapter);
   adapter.listModels = (provider: string) =>
-    baseListModels(provider).then((models) => withCoefficientBadges(models, options.catalog()));
+    baseListModels(provider).then((models) => withCatalogDetails(models, options.catalog()));
 
   return {
     adapter,
@@ -150,34 +168,78 @@ export function createHuaweiCloudAdapter(options: AdapterOptions): HuaweiCloudAd
 }
 
 /**
- * 把目录里的倍率补成选择器徽标。
+ * 选择器那行的名字：`deepseek-v4.1-flash ·0.18x`。
  *
- * @param models - `adapter.listModels` 原样返回的条目（选择器就吃这一份）。
- * @param catalog - 当前目录（`advertised()`，已带 `coefficient`）。
- * @returns 补上徽标的条目；目录里没有或倍率缺失的原样返回。
+ * 选择器一行只有一个名字字段，倍率不并进名字就永远不出现；徽标位太小也太抢眼，
+ * 用户明确要求放名字里，所以这里统一成「名字 + 空格 + `·` + 倍率 + `x`」。
+ *
+ * @param model - 目录条目。
+ * @returns 带倍率的名字；没有倍率时就是原名。
  */
-export function withCoefficientBadges(
+export function catalogName(model: GatewayModel): string {
+  const base = model.name !== '' ? model.name : model.id;
+  const rate = coefficientInline(model.coefficient);
+  return rate === undefined ? base : `${base} ·${rate}`;
+}
+
+/** 倍率写成 `0.18x`（两位小数、去掉多余的 0）；缺失或非法返回 `undefined`。 */
+export function coefficientInline(coefficient: number | undefined): string | undefined {
+  if (coefficient === undefined || !Number.isFinite(coefficient) || coefficient <= 0) return undefined;
+  return `${String(Number(coefficient.toFixed(2)))}x`;
+}
+
+/**
+ * 把目录里的倍率与上下文窗口补进选择器条目。
+ *
+ * 选择器读 `adapter.listModels`（pi-ai 实现），它只回 id / name / 模态；倍率与
+ * 「上下文 · 深度思考」这句说明只能在这里补，`registerModelDiscovery` 那条路会被
+ * 宿主白名单成固定字段。
+ *
+ * @param models - `adapter.listModels` 原样返回的条目。
+ * @param catalog - 当前目录（`advertised()`）。
+ * @returns 补好名字与说明的条目。
+ */
+export function withCatalogDetails(
   models: readonly LlmModelInfo[],
   catalog: readonly GatewayModel[],
 ): LlmModelInfo[] {
   if (models.length === 0) return [...models];
-  const byId = new Map(catalog.map((entry) => [entry.id, entry.coefficient]));
+  const byId = new Map(catalog.map((entry) => [entry.id, entry]));
   return models.map((info) => {
-    const badge = coefficientSwatch(byId.get(info.id));
-    return badge === undefined ? info : { ...info, badge };
+    const entry = byId.get(info.id);
+    if (entry === undefined) return info;
+    return {
+      ...info,
+      name: catalogName(entry),
+      description: modelDescription(entry),
+      inputModalities: entry.supportsImages ? ['text', 'image'] : ['text'],
+    };
   });
 }
 
 /**
- * 倍率 → 徽标：倍率就是选择器里唯一能挂的额外事实。
+ * 一行模型在列表里的说明。
  *
- * 语气只用「便宜 / 更贵 / 无关」三种含义，不额外编造「限时」「新品」这类上游没说的标签；
- * 倍率为 1（不打折也不加价）时不占位置。
+ * 只有**果办目录真给了读数**才写上下文窗口：兜底值（1M）是我们自己填的预算，
+ * 印出来就成了假的「上游说 1M」。推理能力同理，只信 `isReasoning`。
+ *
+ * @param model - 目录条目。
+ * @returns 说明文本；两项都没有读数时返回 `undefined`，让宿主省略这一行。
  */
-export function coefficientSwatch(coefficient: number | undefined): LlmModelBadge | undefined {
-  const text = coefficientLabel(coefficient);
-  if (text === undefined || coefficient === undefined || coefficient === 1) return undefined;
-  return { text, tone: coefficient < 1 ? 'info' : 'warning' };
+export function modelDescription(model: GatewayModel): string | undefined {
+  const parts: string[] = [];
+  if (model.contextFromStudio === true) parts.push(`上下文 ${formatContextWindow(model.contextWindow)}`);
+  if (model.supportsReasoning === true) parts.push('深度思考');
+  return parts.length === 0 ? undefined : parts.join(' · ');
+}
+
+/** 上下文窗口压成 `1M` / `198K` 这种好读的形式。 */
+export function formatContextWindow(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return '—';
+  if (tokens >= 1024 * 1024) return `${String(Number((tokens / (1024 * 1024)).toFixed(1)))}M`;
+  if (tokens >= 1024 * 990) return '1M';
+  if (tokens >= 1024) return `${String(Math.round(tokens / 1024))}K`;
+  return String(tokens);
 }
 
 /**
@@ -187,27 +249,12 @@ export function coefficientSwatch(coefficient: number | undefined): LlmModelBadg
  * @returns DSH 侧的模型描述。
  */
 export function toLlmModelInfos(models: readonly GatewayModel[]): LlmModelInfo[] {
-  return models.map((model) => {
-    const badge = coefficientBadge(model.coefficient);
-    return {
+  return models.map((model) => ({
     provider: PROVIDER,
     id: model.id,
-    name: model.name,
-    description: `${String(Math.round(model.contextWindow / 1000))}K 上下文`,
+    name: catalogName(model),
+    description: modelDescription(model),
     inputModalities: model.supportsImages ? (['text', 'image'] as const) : (['text'] as const),
-    ...(badge === undefined ? {} : { badge }),
-    };
-  });
+  }));
 }
 
-/** 统一保留两位有效小数，避免浮点尾差污染模型选择器。 */
-export function coefficientLabel(coefficient: number | undefined): string | undefined {
-  if (coefficient === undefined || !Number.isFinite(coefficient) || coefficient <= 0) return undefined;
-  return 'x' + Number(coefficient.toFixed(2)).toString();
-}
-
-/** 默认倍率没有额外信息，因此不占用选择器空间。 */
-export function coefficientBadge(coefficient: number | undefined): LlmModelBadge | undefined {
-  const text = coefficientLabel(coefficient);
-  return text === undefined || coefficient === 1 ? undefined : { text, tone: 'neutral' };
-}

@@ -22,6 +22,7 @@ import { request } from 'node:https';
 import { LOCAL_CONTROL_PORTS, QUOTA_TTL_MS, SESSION_COOKIE_NAME } from '../constants.ts';
 import type { LocalSession } from '../credentials/dpapi.ts';
 import type { QuotaReading } from '../types.ts';
+import { getLocalJson } from './local-control.ts';
 
 /** 单次请求超时；本机控制面正常在几十毫秒内回。 */
 const REQUEST_TIMEOUT_MS = 5_000;
@@ -105,8 +106,8 @@ export function toQuotaReading(body: unknown, readAtMs: number): QuotaReading {
   };
 }
 
-/** 发一次 GET，返回解析后的 JSON；失败返回 undefined。 */
-function getJson(port: number, path: string, cookieValue: string): Promise<unknown> {
+/* 已迁移至 local-control.ts：
+function getJson_REMOVED(port: number, path: string, cookieValue: string): Promise<unknown> {
   return new Promise((resolve) => {
     const req = request(
       {
@@ -174,7 +175,7 @@ export function createQuotaReader(deps: QuotaDeps): QuotaReader {
     if (sessionUserId !== undefined && userId !== '' && sessionUserId !== userId) return undefined;
 
     for (const port of LOCAL_CONTROL_PORTS) {
-      const body = await getJson(port, '/api/subscription/current', session.value);
+      const body = await getLocalJson(port, '/api/subscription/current', session.value);
       if (body === undefined) continue;
       return toQuotaReading(body, now());
     }

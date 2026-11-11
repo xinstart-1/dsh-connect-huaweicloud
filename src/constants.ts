@@ -14,7 +14,7 @@
 export const PROVIDER = 'officeace';
 
 /** 插件版本号（卡片与日志显示）。与 `package.json` 的 `version` 一致，由 gate 校验。 */
-export const VERSION = '0.0.12';
+export const VERSION = '0.0.13';
 
 /** 设置页命名空间。 */
 export const SETTINGS_NS = 'officeace';
@@ -79,6 +79,13 @@ export const LOCAL_CONTROL_PORTS = [3004, 3003] as const;
 
 /** 本机控制面提供的模型消费倍率表。 */
 export const LOCAL_MODEL_RATES_PATH = '/api/subscription/model-token-rates';
+
+/**
+ * 果办自己的模型目录（上下文窗口 / 是否支持深度思考）。
+ *
+ * 模型网关的 `/models` 只回 id；这两项只有控制面这个接口有。
+ */
+export const STUDIO_MODELS_PATH = '/api/maas-studio-models';
 
 /** 桌面端用户目录名（`$HOME` 下）。 */
 export const OFFICE_CLAW_DIRNAME = '.office-claw';
@@ -161,6 +168,9 @@ export const QUOTA_TTL_MS = 2 * 60 * 1000;
 
 /** 倍率是运营级事件，20 分钟足够，避免反复请求本机控制面。 */
 export const MODEL_RATES_TTL_MS = 20 * 60 * 1000;
+
+/** 上下文窗口与推理能力是模型级事实，30 分钟读一次就够。 */
+export const STUDIO_MODELS_TTL_MS = 30 * 60 * 1000;
 
 /** 图片请求预算，与 `dsh-llm-pi-ai` 的默认值一致。 */
 export const REQUEST_IMAGE_BUDGETS = {

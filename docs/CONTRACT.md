@@ -210,14 +210,22 @@ export function classifyFailure(status: number, text: string): { kind: FailureKi
   否则错误气泡里会是一整段 `data:` JSON，业务码也提不出来。
 - `max_tokens > 131072` 同样是流内错误 → 所以客户端必须**发请求前钳制**（在 `disguise` 逻辑里做）。
 
-### 倍率徽标（`llm/adapter.ts`）
+### 倍率与能力读数（`llm/adapter.ts` + `host/studio.ts`）
 
 选择器读的是 `ctx.llm.listModels()` → `PiAiAdapter.listModels`，它只回
-`provider/id/name/inputModalities`：**没有倍率位**。`registerModelDiscovery` 那条路会被宿主
-白名单成固定字段，徽标同样到不了界面。所以倍率只能在 adapter 层补：包装 `listModels`，
-按目录（已带 `coefficient`）把倍率做成 `LlmModelBadge`（`x0.18`；<1 用 `info`、>1 用 `warning`、
-等于 1 不挂）。同一个 `badge` 也是输入框左侧那个徽标位的唯一数据来源（占用该单槽位的插件
-都按 `props.model.badge` 画），所以补这一处等于同时修好「下拉行」与「徽标位」。
+`provider/id/name/inputModalities`：**没有倍率位、也没有说明**。`registerModelDiscovery`
+那条路会被宿主白名单成固定字段，同样到不了界面。所以两者都在 adapter 层补：包装
+`listModels`，按目录把倍率并进名字（`DeepSeek-V4.1-Flash ·0.18x`，空格 + `·` + 两位小数 + `x`）
+并补上说明行（`上下文 1M · 深度思考`）。**不再使用徽标**：用户要求倍率跟着名字走。
+
+能力读数的唯一来源是果办控制面 `POST /api/maas-studio-models`（`host/studio.ts`）：
+`contextLength`（`1M`/`198K`）→ `contextWindow`，`isReasoning` → `supportsReasoning`，
+`name` → `displayName`。网关 `/models` 只给 id，所以没有这层就只能是本地兜底值；而兜底值
+**不上界面**（`contextFromStudio` 标记区分），免得把推断印成「上游说 1M」。
+
+思考档位：pi 的 `thinkingLevelMap` 把 `off/minimal/low` → `fast`、`medium` → `balanced`、
+`high/xhigh/max` → `extreme`；shim 的 `applyThinkingGear` 再把这些档位词翻成果办的
+`thinking: {type}` + `reasoning_effort`（`auto` 只开思考不写强度）。
 
 ### `src/shim/server.ts`（限流重试）
 
