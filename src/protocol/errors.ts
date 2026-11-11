@@ -60,15 +60,44 @@ export function classifyFailure(
   status: number,
   text: string,
 ): { kind: FailureKind; message: string; upstreamCode?: string } {
-  const raw = text.trim();
+  // 上游有时把**错误**也包成 SSE（`data:{"error":…}`）返回，哪怕请求不是流式。
+  // 不去壳的话用户看到的是一整段 `data:{…}`，业务码也提不出来。
+  const raw = unwrapSseEnvelope(text.trim());
   const body = parseErrorBody(raw);
-  const message = body.message ?? (raw === '' ? `果办上游返回 HTTP ${status}` : truncate(raw));
+  const plain = body.message ?? (raw === '' ? `果办上游返回 HTTP ${status}` : truncate(raw));
   const kind = kindOf(status, `${body.code ?? ''} ${body.message ?? ''} ${raw}`);
+  /**
+   * 限流是最容易被误读成「插件坏了」的一类：上游原话是英文长句，用户不知道
+   * 等一会儿就好。这里补一句中文结论，原话留在冒号后面，仍然是上游说的。
+   */
+  const withCode = body.message !== undefined && body.code !== undefined ? `${plain}（${body.code}）` : plain;
+  const message = kind === 'soft-rate' ? `果办上游限流，稍等几秒再发就好：${withCode}` : withCode;
   return {
     kind,
-    message: body.message !== undefined && body.code !== undefined ? `${message}（${body.code}）` : message,
+    message,
     ...(body.code === undefined ? {} : { upstreamCode: body.code }),
   };
+}
+
+/**
+ * 剥掉 SSE 信封，取第一条可解析的 `data:` 负载。
+ *
+ * 只认「整段以 `data:` 开头」的情况：正常 JSON 体里不会出现这个前缀，
+ * 而流式错误帧一定是这个形状，所以不需要更聪明的猜测。
+ *
+ * @param raw - 已 trim 的响应体。
+ * @returns 可解析的负载原文；没有信封时原样返回。
+ */
+function unwrapSseEnvelope(raw: string): string {
+  if (!/^\s*data:/u.test(raw)) return raw;
+  for (const line of raw.split(/\r?\n/u)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) continue;
+    const payload = trimmed.slice('data:'.length).trim();
+    if (payload === '' || payload === '[DONE]') continue;
+    if (parseJson(payload) !== undefined) return payload;
+  }
+  return raw;
 }
 
 /** 原文兜底时的截断长度：完整响应体只进日志，不进用户可见文案。 */

@@ -53,6 +53,10 @@ export interface ShimOptions {
   onSuccess?: (attemptId: string) => void;
   /** 诊断日志；换号、放弃都会写一条。 */
   onWarn?: (message: string) => void;
+  /**
+   * 重试前的等待（测试可注入以避免真的睡）。默认实现是「可被中止的 setTimeout」。
+   */
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
 
 /** 启动后的句柄。 */
@@ -95,6 +99,20 @@ const STATUS_BY_KIND: Readonly<Record<FailureKind, number>> = {
   'model-unavailable': 403,
   'not-found': 404,
 };
+
+/**
+ * 限流时的自动重试节奏。
+ *
+ * 果办的上游限流是**每分钟 token 配额**（`ModelArts.81114`），配额按窗口滑动回补，
+ * 所以「等一两秒再发」通常就过去了。以前这里一限流就把 429 直接抛给用户，看起来像
+ * 插件坏了；现在先在进程内等一轮再试，用户只会在配额真的用完时才看到错误。
+ *
+ * 三档共 10.5 秒：足够跨过大多数瞬时窗口，又不至于让用户对着转圈等一分钟。
+ */
+const SOFT_RATE_RETRY_DELAYS_MS: readonly number[] = [1500, 3000, 6000];
+
+/** 重试用尽后建议客户端等待的秒数（写进 `Retry-After`）。 */
+const SOFT_RATE_RETRY_AFTER_SECONDS = 15;
 
 /** 全部合法分类（判定任意异常是不是上游错误时用）。 */
 const FAILURE_KINDS: readonly FailureKind[] = [
@@ -219,15 +237,40 @@ function authorized(header: string | undefined, expected: Buffer): boolean {
  * @param status - HTTP 状态码。
  * @param code - 稳定的错误码（写进 `error.code`）。
  * @param message - 人话说明。
+ * @param extraHeaders - 额外响应头（目前只有 429 的 `Retry-After`）。
  */
-function writeError(res: ServerResponse, status: number, code: string, message: string): void {
+function writeError(
+  res: ServerResponse,
+  status: number,
+  code: string,
+  message: string,
+  extraHeaders: Record<string, string> = {},
+): void {
   if (res.headersSent) return;
   const body = JSON.stringify({ error: { message, type: code, code } });
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
+    ...extraHeaders,
   });
   res.end(body);
+}
+
+/** 默认真实等待：可被客户端断开中止，退出时不留下悬挂定时器。 */
+function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    timer.unref?.();
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 /** 一次透传的结果：决定还能不能换号。 */
@@ -373,21 +416,6 @@ export async function startShim(options: ShimOptions): Promise<ShimHandle> {
       return;
     }
 
-    let attempts: readonly ShimAttempt[];
-    try {
-      attempts = await options.attempts();
-    } catch (error) {
-      options.onWarn?.(
-        `取候选账号失败：${error instanceof Error ? error.message : String(error)}`,
-      );
-      writeError(res, 503, 'not-configured', '没有可用账号');
-      return;
-    }
-    if (attempts.length === 0) {
-      writeError(res, 503, 'not-configured', '没有可用账号，请先在插件卡片里登录或同步');
-      return;
-    }
-
     const controller = new AbortController();
     res.on('close', () => {
       // 客户端点了停止：把上游连接也断开，别让对面继续算。
@@ -406,56 +434,107 @@ export async function startShim(options: ShimOptions): Promise<ShimHandle> {
       );
     };
 
-    let lastFailure: ShimFailure = { kind: 'server', message: '没有尝试任何账号', status: 502 };
+    /**
+     * 跑完一轮换号。返回 `'done'` 表示已经收尾（成功 / 已写错误 / 客户端断开），
+     * 返回 `ShimFailure` 表示「所有候选都失败且都是可重试分类」，留给外层决定要不要等一轮。
+     */
+    const runRound = async (round: readonly ShimAttempt[]): Promise<'done' | ShimFailure> => {
+      let lastFailure: ShimFailure = { kind: 'server', message: '没有尝试任何账号', status: 502 };
+      for (let index = 0; index < round.length; index += 1) {
+        const attempt = round[index];
+        if (attempt === undefined) continue;
+        const nextId = round[index + 1]?.attemptId;
 
-    for (let index = 0; index < attempts.length; index += 1) {
-      const attempt = attempts[index];
-      if (attempt === undefined) continue;
-      const nextId = attempts[index + 1]?.attemptId;
+        let stream: AsyncIterable<Uint8Array>;
+        try {
+          stream = await options.chat({ attempt, body, signal: controller.signal });
+        } catch (error) {
+          if (controller.signal.aborted) return 'done';
+          const failure = failureOf(error);
+          lastFailure = failure;
+          // 每个被放弃的账号都记一次：全池失败时宿主也要知道谁试过、怎么坏的。
+          reportFailure(attempt.attemptId, failure);
+          if (!RETRYABLE_KINDS.has(failure.kind)) {
+            writeError(res, failure.status, failure.kind, failure.message);
+            return 'done';
+          }
+          warnFailover(attempt.attemptId, nextId, failure);
+          continue;
+        }
 
-      let stream: AsyncIterable<Uint8Array>;
-      try {
-        stream = await options.chat({ attempt, body, signal: controller.signal });
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        const failure = failureOf(error);
+        const outcome = await relay(stream, res, controller.signal);
+        if (outcome.kind === 'complete') {
+          options.onSuccess?.(attempt.attemptId);
+          return 'done';
+        }
+        if (outcome.kind === 'aborted') return 'done';
+        if (outcome.kind === 'broken') {
+          // 流已经开始：不重试，只记账。
+          const failure = failureOf(outcome.error);
+          reportFailure(attempt.attemptId, failure);
+          warn(`账号 ${attempt.attemptId} 的流中途断开（${failure.message}），已发出的内容保留`);
+          return 'done';
+        }
+        // 第一帧都没拿到：与 `chat` 打不开同等对待，可以换号。
+        if (controller.signal.aborted) return 'done';
+        const failure = failureOf(outcome.error);
         lastFailure = failure;
-        // 每个被放弃的账号都记一次：全池失败时宿主也要知道谁试过、怎么坏的。
         reportFailure(attempt.attemptId, failure);
         if (!RETRYABLE_KINDS.has(failure.kind)) {
           writeError(res, failure.status, failure.kind, failure.message);
-          return;
+          return 'done';
         }
         warnFailover(attempt.attemptId, nextId, failure);
-        continue;
+      }
+      return lastFailure;
+    };
+
+    /**
+     * 限流时先等一轮再试：配额按分钟回补，用户通常只需要多等一两秒，
+     * 而不是看到一条「429 太多请求」然后自己再点一次。
+     */
+    const sleep = options.sleep ?? defaultSleep;
+    let retriesUsed = 0;
+    for (;;) {
+      let attempts: readonly ShimAttempt[];
+      try {
+        // 每轮重新取候选：上一轮的失败会改变冷却与排序。
+        attempts = await options.attempts();
+      } catch (error) {
+        options.onWarn?.(`取候选账号失败：${error instanceof Error ? error.message : String(error)}`);
+        writeError(res, 503, 'not-configured', '没有可用账号');
+        return;
+      }
+      if (attempts.length === 0) {
+        writeError(res, 503, 'not-configured', '没有可用账号，请先在插件卡片里登录或同步');
+        return;
       }
 
-      const outcome = await relay(stream, res, controller.signal);
-      if (outcome.kind === 'complete') {
-        options.onSuccess?.(attempt.attemptId);
-        return;
-      }
-      if (outcome.kind === 'aborted') return;
-      if (outcome.kind === 'broken') {
-        // 流已经开始：不重试，只记账。
-        const failure = failureOf(outcome.error);
-        reportFailure(attempt.attemptId, failure);
-        warn(`账号 ${attempt.attemptId} 的流中途断开（${failure.message}），已发出的内容保留`);
-        return;
-      }
-      // 第一帧都没拿到：与 `chat` 打不开同等对待，可以换号。
+      const outcome = await runRound(attempts);
+      if (outcome === 'done') return;
       if (controller.signal.aborted) return;
-      const failure = failureOf(outcome.error);
-      lastFailure = failure;
-      reportFailure(attempt.attemptId, failure);
-      if (!RETRYABLE_KINDS.has(failure.kind)) {
-        writeError(res, failure.status, failure.kind, failure.message);
+
+      const delayMs = SOFT_RATE_RETRY_DELAYS_MS[retriesUsed];
+      if (outcome.kind !== 'soft-rate' || delayMs === undefined) {
+        if (outcome.kind === 'soft-rate') {
+          writeError(
+            res,
+            outcome.status,
+            outcome.kind,
+            `果办上游限流（每分钟 token 配额已满），已自动重试 ${String(retriesUsed)} 次仍未通过，请等十几秒再发一次。上游原话：${outcome.message}`,
+            { 'Retry-After': String(SOFT_RATE_RETRY_AFTER_SECONDS) },
+          );
+          return;
+        }
+        writeError(res, outcome.status, outcome.kind, outcome.message);
         return;
       }
-      warnFailover(attempt.attemptId, nextId, failure);
-    }
 
-    writeError(res, lastFailure.status, lastFailure.kind, lastFailure.message);
+      retriesUsed += 1;
+      warn(`上游限流（${outcome.message}），${String(delayMs)}ms 后自动重试第 ${String(retriesUsed)} 轮`);
+      await sleep(delayMs, controller.signal);
+      if (controller.signal.aborted) return;
+    }
   }
 
   await new Promise<void>((resolve, reject) => {

@@ -46,6 +46,7 @@ async function withShim(
     ...(options.onFailure === undefined ? {} : { onFailure: options.onFailure }),
     ...(options.onSuccess === undefined ? {} : { onSuccess: options.onSuccess }),
     ...(options.onWarn === undefined ? {} : { onWarn: options.onWarn }),
+    ...(options.sleep === undefined ? {} : { sleep: options.sleep }),
   });
   try {
     await run(handle);
@@ -246,6 +247,101 @@ describe('请求边界', () => {
       },
       async (handle) => {
         assert.ok(handle.baseUrl.startsWith('http://127.0.0.1:'), `必须只监听回环，实际 ${handle.baseUrl}`);
+      },
+    );
+  });
+});
+
+describe('限流自动重试', () => {
+  /** 造一次 429 上游错误；`ModelArts.81114` 是果办真实业务码。 */
+  const rateLimited = (): UpstreamError =>
+    new UpstreamError('果办上游限流，稍等几秒再发就好：Too many requests（ModelArts.81114）', {
+      kind: 'soft-rate',
+      status: 429,
+      upstreamCode: 'ModelArts.81114',
+    });
+
+  test('限流一次后成功 → 用户看到 200，中间只等一轮', async () => {
+    let calls = 0;
+    const waits: number[] = [];
+    const attempts: ShimAttempt[] = [{ attemptId: 'acc_a', gateway: gatewayOf('a') }];
+    await withShim(
+      {
+        attempts: () => Promise.resolve(attempts),
+        chat: () => {
+          calls += 1;
+          if (calls === 1) return Promise.reject(rateLimited());
+          return Promise.resolve(frames('data:{"choices":[{"delta":{"content":"好了"}}]}\n\n'));
+        },
+        sleep: (ms) => {
+          waits.push(ms);
+          return Promise.resolve();
+        },
+      },
+      async (handle) => {
+        const response = await postChat(handle);
+        assert.equal(response.status, 200, '限流等一轮后应真的成功');
+        const text = await response.text();
+        assert.ok(text.includes('好了'), `应拿到内容，实际 ${text}`);
+        assert.equal(calls, 2, `应重试一次，实际调了 ${String(calls)} 次`);
+        // 第一次重试的等待就是第一档，不需要叠加。
+        assert.deepEqual(waits, [1500]);
+      },
+    );
+  });
+
+  test('一直限流 → 重试用尽后返回 429 并给出 Retry-After', async () => {
+    const waits: number[] = [];
+    let calls = 0;
+    const attempts: ShimAttempt[] = [{ attemptId: 'acc_a', gateway: gatewayOf('a') }];
+    await withShim(
+      {
+        attempts: () => Promise.resolve(attempts),
+        chat: () => {
+          calls += 1;
+          return Promise.reject(rateLimited());
+        },
+        sleep: (ms) => {
+          waits.push(ms);
+          return Promise.resolve();
+        },
+      },
+      async (handle) => {
+        const response = await postChat(handle);
+        assert.equal(response.status, 429);
+        assert.equal(response.headers.get('retry-after'), '15', '应告诉客户端等多久');
+        const body = await response.text();
+        assert.ok(body.includes('已自动重试 3 次'), `应说明重试次数，实际 ${body}`);
+        assert.equal(calls, 4, `一轮 + 三次重试 = 四调，实际 ${String(calls)} 次`);
+        assert.deepEqual(waits, [1500, 3000, 6000], '等待应逐档变长而不是固定间隔');
+      },
+    );
+  });
+
+  test('非限流的失败不进入限流重试（server 只换号一次）', async () => {
+    let calls = 0;
+    const waits: number[] = [];
+    const attempts: ShimAttempt[] = [
+      { attemptId: 'acc_a', gateway: gatewayOf('a') },
+      { attemptId: 'acc_b', gateway: gatewayOf('b') },
+    ];
+    await withShim(
+      {
+        attempts: () => Promise.resolve(attempts),
+        chat: () => {
+          calls += 1;
+          return Promise.reject(new UpstreamError('上游 502', { kind: 'server', status: 502 }));
+        },
+        sleep: (ms) => {
+          waits.push(ms);
+          return Promise.resolve();
+        },
+      },
+      async (handle) => {
+        const response = await postChat(handle);
+        assert.notEqual(response.status, 200);
+        assert.equal(calls, 2, `server 失败按候选各试一次即可，实际 ${String(calls)} 次`);
+        assert.deepEqual(waits, [], '非限流不该等');
       },
     );
   });

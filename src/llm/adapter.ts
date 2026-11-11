@@ -10,7 +10,7 @@
  */
 
 import { PiAiAdapter, type PiAiAdapterOptions, type ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai';
-import { resolveRetryPolicy, type LlmModelInfo } from '@deepseek-ai/dsh-llm';
+import { resolveRetryPolicy, type LlmModelBadge, type LlmModelInfo } from '@deepseek-ai/dsh-llm';
 import { createProvider, type Model, type Provider } from '@earendil-works/pi-ai';
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
 import { DISPLAY_NAME, PROVIDER, REQUEST_IMAGE_BUDGETS, STREAM_IDLE_TIMEOUT_MS } from '../constants.ts';
@@ -96,13 +96,29 @@ export function createHuaweiCloudAdapter(options: AdapterOptions): HuaweiCloudAd
       provider: providerKey,
       displayName: DISPLAY_NAME,
       streamIdleTimeoutMs: STREAM_IDLE_TIMEOUT_MS,
-      retryPolicy: resolveRetryPolicy(undefined, 'dsh-connect-huaweicloud retryPolicy'),
+      retryPolicy: RETRY_POLICY,
       configuredMaxTokens: new Map<string, number>(),
       modelErrors: new Map<string, string>(),
       ...REQUEST_IMAGE_BUDGETS,
       piProvider: providerKey === PROVIDER ? provider : { ...provider, id: providerKey },
     };
   };
+
+  /**
+   * DSH 层重试策略：只声明「哪些错误值得重试」，不自己排等待。
+   *
+   * 果办的限流是每分钟 token 配额，属于「等一下就好」；shim 里已经做了一轮短重试，
+   * 这里再登记一次是给 DSH 的 `dsh-llm-retry` 用的（装了它就会按导出策略退避重试）。
+   * 两种拼写都登记：shim 回的是 `soft-rate`，DSH 默认词汇是 `RATE_LIMIT`。
+   */
+  const RETRY_POLICY = resolveRetryPolicy(
+    {
+      mode: 'normal',
+      maxRetries: 5,
+      retryableCodes: ['soft-rate', 'RATE_LIMIT', 'server', 'SERVER'],
+    },
+    'dsh-connect-huaweicloud retryPolicy',
+  );
 
   let profiles = new Map<string, ResolvedPiAiProviderProfile>([[PROVIDER, profileFor(PROVIDER)]]);
 
@@ -130,11 +146,27 @@ export function createHuaweiCloudAdapter(options: AdapterOptions): HuaweiCloudAd
  * @returns DSH 侧的模型描述。
  */
 export function toLlmModelInfos(models: readonly GatewayModel[]): LlmModelInfo[] {
-  return models.map((model) => ({
+  return models.map((model) => {
+    const badge = coefficientBadge(model.coefficient);
+    return {
     provider: PROVIDER,
     id: model.id,
     name: model.name,
     description: `${String(Math.round(model.contextWindow / 1000))}K 上下文`,
     inputModalities: model.supportsImages ? (['text', 'image'] as const) : (['text'] as const),
-  }));
+    ...(badge === undefined ? {} : { badge }),
+    };
+  });
+}
+
+/** 统一保留两位有效小数，避免浮点尾差污染模型选择器。 */
+export function coefficientLabel(coefficient: number | undefined): string | undefined {
+  if (coefficient === undefined || !Number.isFinite(coefficient) || coefficient <= 0) return undefined;
+  return 'x' + Number(coefficient.toFixed(2)).toString();
+}
+
+/** 默认倍率没有额外信息，因此不占用选择器空间。 */
+export function coefficientBadge(coefficient: number | undefined): LlmModelBadge | undefined {
+  const text = coefficientLabel(coefficient);
+  return text === undefined || coefficient === 1 ? undefined : { text, tone: 'neutral' };
 }

@@ -252,6 +252,23 @@ describe('错误分类', () => {
     assert.equal(result.kind, 'soft-rate');
   });
 
+  test('限流消息前面有一句中文结论，但上游原话仍在', () => {
+    const result = classifyFailure(200, '{"error":{"message":"rate limit exceeded"}}');
+    assert.ok(result.message.includes('限流'), `应给出中文结论，实际 ${result.message}`);
+    assert.ok(result.message.includes('rate limit exceeded'), `上游原话应保留，实际 ${result.message}`);
+  });
+
+  test('429 的错误体被包成 SSE 时也能剥壳（真实上游形状）', () => {
+    // 上游对非流式请求也会回 SSE 形状的错误体；不去壳时界面显示的是一整段 data:{…}。
+    const body =
+      'data:{"error":{"code":"ModelArts.81114","message":"Too many requests, the rate limit is 90000000 tokens per minute.","type":"TooManyRequests"},"error_code":"ModelArts.81114"}\n\n';
+    const result = classifyFailure(429, body);
+    assert.equal(result.kind, 'soft-rate');
+    assert.equal(result.upstreamCode, 'ModelArts.81114');
+    assert.ok(!result.message.includes('data:'), `不该把 SSE 信封印给用户，实际 ${result.message}`);
+    assert.ok(result.message.includes('Too many requests'), `应保留上游文案，实际 ${result.message}`);
+  });
+
   test('错误消息里带上游 code', () => {
     const result = classifyFailure(400, '{"error":{"code":"ModelArts.81001","message":"不支持"}}');
     assert.ok(result.message.includes('ModelArts.81001'), `消息应含上游 code，实际 ${result.message}`);
