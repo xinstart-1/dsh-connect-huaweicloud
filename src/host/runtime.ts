@@ -30,6 +30,7 @@ import type {
 import type { Accounts } from './accounts.ts';
 import type { LoginManager } from './login.ts';
 import { pickAccount } from './pool.ts';
+import type { CloudQuotaReader } from './cloud-quota.ts';
 import { FALLBACK_RATES } from './fallback-catalog.ts';
 import type { QuotaReader } from './quota.ts';
 import type { RatesReader } from './rates.ts';
@@ -45,6 +46,13 @@ export interface RuntimeOptions {
   readonly vault: Vault;
   readonly login: LoginManager;
   readonly quota: QuotaReader;
+  /**
+   * 云端额度通道：不依赖桌面客户端。
+   *
+   * 有它就先问云端（STS 签名直连），失败再退回本机控制面 —— 客户端开着时本机那条
+   * 更快也更新，客户端关着时只有云端能给数字。
+   */
+  readonly cloudQuota?: CloudQuotaReader;
   readonly rates: RatesReader;
   /** 果办自己的模型目录读数（上下文窗口 / 是否支持深度思考）。 */
   readonly studio: StudioReader;
@@ -360,7 +368,9 @@ export function createRuntime(options: RuntimeOptions): Runtime {
 
   /** 读一个账号的额度并记进展示缓存。 */
   const readQuota = async (account: StoredAccount): Promise<void> => {
-    const reading = await options.quota.read(account.id, account.userId);
+    // 先问云端：它是唯一不依赖桌面客户端的通道，客户端退出了也照样有数字。
+    const cloud = await options.cloudQuota?.read(account.id).catch(() => undefined);
+    const reading = cloud?.remaining === undefined ? await options.quota.read(account.id, account.userId) : cloud;
     // 读数里可能只有 `readAtMs`（形状不认识、控制面刚重启）：那种不覆盖上一份有效读数，
     // 否则界面会从「有数字」抖成「空白」，看上去就像读数坏了。
     if (reading !== undefined && reading.remaining !== undefined) quotaByAccount.set(account.id, reading);

@@ -29,6 +29,7 @@ import { chatStream, clampRequestBody, listModels } from './protocol/client.ts';
 import { createAccounts } from './host/accounts.ts';
 import { createLoginManager } from './host/login.ts';
 import { createQuotaReader } from './host/quota.ts';
+import { createCloudQuotaReader } from './host/cloud-quota.ts';
 import { createRatesReader } from './host/rates.ts';
 import { createStudioReader } from './host/studio.ts';
 import { createRuntime, type Runtime } from './host/runtime.ts';
@@ -120,6 +121,11 @@ export async function apply(ctx: Context, rawConfig: HuaweiCloudConfig): Promise
   });
 
   const quota = createQuotaReader({ readSession: () => readLocalSession(), warn });
+  // 云端额度通道：客户端没在跑时用 STS 直接问云端，不依赖桌面端。
+  const cloudQuota = createCloudQuotaReader({
+    stsOf: async (accountId) => (await vault.get(accountId))?.sts,
+    warn,
+  });
   const rates = createRatesReader({ readSession: () => readLocalSession(), warn });
   const studio = createStudioReader({ readSession: () => readLocalSession(), warn });
 
@@ -161,6 +167,7 @@ export async function apply(ctx: Context, rawConfig: HuaweiCloudConfig): Promise
     vault,
     login,
     quota,
+    cloudQuota,
     rates,
     studio,
     listModels: (gateway) => listModels(gateway),

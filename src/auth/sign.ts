@@ -92,6 +92,95 @@ export function signHuaweiRequest(options: {
 }
 
 /**
+ * 华为云 APIC 网关的 V11-HMAC-SHA256 签名（果办云端订阅接口用这套）。
+ *
+ * 与上面的 SDK-HMAC-SHA256 有三处硬差别，写错只会得到 `Incorrect IAM authentication information`：
+ *
+ * 1. `stringToSign` 多一段 scope（`yyyyMMdd/cn-southwest-2/apic`），且算法名是 `V11-HMAC-SHA256`；
+ * 2. 签名密钥是**两级派生**：`HMAC(secretKey, ak)` 再 `HMAC(那一层, stringToSign)`；
+ * 3. `Authorization` 形态是 `Credential=<ak>/<scope>`（不是 `Access=<ak>`），且必须带
+ *    `x-subscription-type: v2` —— 缺它网关直接 401，与签名对不对无关。
+ *
+ * 参考实现：`reference/officeace-auth/src/codearts/index.mjs` 的 `signOfficeAceV11()`。
+ *
+ * @param options.method - HTTP 方法；签名里大写。
+ * @param options.url - 完整请求地址。
+ * @param options.body - 请求体原文；GET 传空串。
+ * @param options.credentials - AK/SK/security_token。
+ * @param options.now - 签名时刻；测试注入用。
+ * @returns 新的头对象；交给 fetch，不要改造原对象。
+ */
+export function signHuaweiV11(options: {
+  method: string;
+  url: string;
+  body?: string;
+  credentials: { accessKeyId: string; secretAccessKey: string; securityToken?: string; projectId?: string };
+  now?: Date;
+}): Record<string, string> {
+  const { method, url, body = '', credentials, now } = options;
+  const parsed = new URL(url);
+  const xSdkDate = sdkDate(now ?? new Date());
+  const payloadHash = sha256Hex(body);
+
+  const headers: Record<string, string> = {
+    'x-subscription-type': 'v2',
+    'X-Sdk-Date': xSdkDate,
+  };
+  const securityToken = credentials.securityToken;
+  if (securityToken !== undefined && securityToken !== '') headers['X-Security-Token'] = securityToken;
+  if (credentials.projectId !== undefined && credentials.projectId !== '') {
+    headers['X-Project-ID'] = credentials.projectId;
+  }
+  if (String(method).toUpperCase() === 'POST') headers['Content-Type'] = 'application/json;charset=utf8';
+
+  // host 只能进签名（fetch/undici 禁止手设 Host 头）。
+  const entries: Array<[string, string]> = Object.entries(headers).map(([key, value]) => [
+    key.toLowerCase(),
+    String(value).trim().replace(/\s+/gu, ' '),
+  ]);
+  entries.push(['host', parsed.host]);
+  entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+
+  let canonicalHeaders = '';
+  const signedNames: string[] = [];
+  for (const [name, value] of entries) {
+    canonicalHeaders += name + ':' + value + '\n';
+    signedNames.push(name);
+  }
+  const signedHeaders = signedNames.join(';');
+
+  const canonicalRequest = [
+    String(method).toUpperCase(),
+    canonicalUri(parsed.pathname),
+    canonicalQuery(parsed.search.replace(/^\?/u, '')),
+    canonicalHeaders,
+    signedHeaders,
+    payloadHash,
+  ].join('\n');
+
+  const scope = `${xSdkDate.slice(0, 8)}/${APIC_REGION}/${APIC_SERVICE}`;
+  const stringToSign = ['V11-HMAC-SHA256', xSdkDate, scope, sha256Hex(canonicalRequest)].join('\n');
+  // 两级派生：先把 SK 与 AK 混一层，再用那一层签 stringToSign。
+  const derived = createHmac('sha256', credentials.accessKeyId).update(credentials.secretAccessKey).digest();
+  const signature = createHmac('sha256', derived).update(stringToSign).digest('hex');
+
+  headers['Authorization'] =
+    'V11-HMAC-SHA256 Credential=' +
+    credentials.accessKeyId +
+    '/' +
+    scope +
+    ', SignedHeaders=' +
+    signedHeaders +
+    ', Signature=' +
+    signature;
+  return headers;
+}
+
+/** APIC 网关的 region 与 service 名，进 V11 的 scope。 */
+export const APIC_REGION = 'cn-southwest-2';
+export const APIC_SERVICE = 'apic';
+
+/**
  * 模型网关的认证形态。
  *
  * @returns `'Basic ' + base64(appKey + ':' + appSecret)`，按 UTF-8 编。

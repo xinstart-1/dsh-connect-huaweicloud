@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { probeDesktop } from '../src/credentials/probe.ts';
 import { userIdOfSessionValue, toQuotaReading } from '../src/host/quota.ts';
+import { toCloudQuota } from '../src/host/cloud-quota.ts';
 
 /** 建一个临时 HOME，用完删。 */
 async function withTempHome(run: (home: string) => Promise<void>): Promise<void> {
@@ -181,5 +182,79 @@ describe('额度读数', () => {
   test('creditGroups 缺失时退回 totalCredits - usedCredits', () => {
     const reading = toQuotaReading({ totalCredits: 4600, usedCredits: 1000 }, 5000);
     assert.equal(reading.remaining, 3600);
+  });
+});
+
+describe('云端额度（不依赖客户端）', () => {
+  test('套餐 quota + 活动 bonus 都算进余额，过期桶不算', () => {
+    const nowMs = Date.parse('2026-11-11T12:00:00Z');
+    const reading = toCloudQuota(
+      {
+        plan_id: 'officeace.personal.package.trial',
+        skus: [
+          {
+            sku_code: 'officeace.personal.package.trial',
+            sku_name: '个人体验版',
+            quotas: [{ sku_attr_code: 'officeace_points', sku_value: 500, current_value: 100 }],
+          },
+        ],
+        bonus_skus: [
+          { activity_name: '新用户福利', points: 4000, current_value: 800, expired_time: '2027-02-08T01:29:19Z' },
+          { activity_name: '已过期活动', points: 999, current_value: 0, expired_time: '2026-01-01T00:00:00Z' },
+        ],
+      },
+      nowMs,
+    );
+    assert.equal(reading.total, 5499, '总额含过期桶');
+    // 套餐 500-100=400；福利 4000-800=3200；过期那桶不计。合计 3600。
+    assert.equal(reading.remaining, 3600, '剩余只算未过期的：400 + 3200');
+    assert.equal(reading.plan, '个人体验版');
+  });
+
+  test('trial 套餐没有到期时间 → 不算过期（判成过期会把唯一能用的额度藏掉）', () => {
+    const reading = toCloudQuota(
+      {
+        skus: [
+          {
+            sku_code: 'x.trial',
+            sku_name: '体验版',
+            quotas: [{ sku_attr_code: 'officeace_points', sku_value: 500, current_value: 50 }],
+          },
+        ],
+      },
+      Date.now(),
+    );
+    assert.equal(reading.remaining, 450);
+  });
+
+  test('只认 officeace_points 属性：席位/存储类配额不算钱', () => {
+    const reading = toCloudQuota(
+      {
+        skus: [
+          {
+            sku_code: 'x',
+            quotas: [
+              { sku_attr_code: 'officeace_seats', sku_value: 100, current_value: 0 },
+              { sku_attr_code: 'officeace_points', sku_value: 300, current_value: 100 },
+            ],
+          },
+        ],
+      },
+      Date.now(),
+    );
+    assert.equal(reading.remaining, 200, '只算积分属性那一桶');
+  });
+
+  test('形状不认识 → 只有 readAtMs，绝不显示 0', () => {
+    assert.deepEqual(toCloudQuota({ weird: true }, 9000), { readAtMs: 9000 });
+    assert.deepEqual(toCloudQuota('nope', 9000), { readAtMs: 9000 });
+  });
+
+  test('余额扣成负数时归零，不显示负积分', () => {
+    const reading = toCloudQuota(
+      { skus: [{ sku_code: 'x', quotas: [{ sku_attr_code: 'officeace_points', sku_value: 100, current_value: 150 }] }] },
+      Date.now(),
+    );
+    assert.equal(reading.remaining, 0);
   });
 });

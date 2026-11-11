@@ -14,7 +14,7 @@
 export const PROVIDER = 'officeace';
 
 /** 插件版本号（卡片与日志显示）。与 `package.json` 的 `version` 一致，由 gate 校验。 */
-export const VERSION = '0.0.25';
+export const VERSION = '0.0.26';
 
 /** 设置页命名空间。 */
 export const SETTINGS_NS = 'officeace';
@@ -39,6 +39,14 @@ export const SUBSCRIPTION_CLAW_PATH = '/v1/claw/client-subscription';
 
 /** 华为云 STS token 交换（登录与续期共用）。 */
 export const STS_TOKEN_URL = 'https://sts.cn-north-4.myhuaweicloud.com/v1/oauth2/tokens';
+
+/**
+ * 果办**云端**订阅面：读积分不依赖桌面客户端。
+ *
+ * 与 `CLAW_BASE`（登录/权限域）是不同的主机，别混。签名走 V11-HMAC-SHA256，
+ * 见 `auth/sign.ts` 的 `signHuaweiV11()`。
+ */
+export const OA_SUBSCRIPTION_URL = 'https://officeace.cn-southwest-2.huaweicloud-agentarts.com/v1/subscription';
 
 /** 华为云 IAM 基址。 */
 export const AUTH_BASE = 'https://auth.huaweicloud.com';

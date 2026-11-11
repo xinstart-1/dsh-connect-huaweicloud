@@ -8,7 +8,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, createPublicKey, createVerify, randomBytes } from 'node:crypto';
 import { newDpopKey, signDpopProof } from '../src/auth/dpop.ts';
-import { huaweiBasicAuth, signHuaweiRequest } from '../src/auth/sign.ts';
+import { huaweiBasicAuth, signHuaweiRequest, signHuaweiV11 } from '../src/auth/sign.ts';
 import { fetchGateway } from '../src/auth/subscription.ts';
 import { normalizeToken } from '../src/auth/oauth.ts';
 import { STS_TOKEN_URL } from '../src/constants.ts';
@@ -109,6 +109,48 @@ describe('token 响应归一：domainId 的取值链', () => {
 
   test('缺 AK/SK/security_token 仍硬失败', () => {
     assert.throws(() => normalizeToken({ credentials: { access_key_id: 'AK' } }, jwk), /缺少凭据/);
+  });
+});
+
+describe('V11 签名（果办云端订阅接口）', () => {
+  test('Authorization 形态、SignedHeaders 与 scope', () => {
+    const headers = signHuaweiV11({
+      method: 'GET',
+      url: 'https://officeace.cn-southwest-2.huaweicloud-agentarts.com/v1/subscription',
+      credentials: { accessKeyId: 'AKID', secretAccessKey: 'SECRET', securityToken: 'TOKEN', projectId: 'proj-1' },
+      now: new Date('2026-11-11T10:20:30Z'),
+    });
+    assert.match(headers['Authorization'] ?? '', /^V11-HMAC-SHA256 Credential=AKID\/20261111\/cn-southwest-2\/apic, /u);
+    assert.match(headers['Authorization'] ?? '', /SignedHeaders=[a-z0-9;-]+, Signature=[0-9a-f]{64}$/u);
+    // x-subscription-type 缺了网关直接 401，与签名对不对无关。
+    assert.equal(headers['x-subscription-type'], 'v2');
+    assert.equal(headers['X-Sdk-Date'], '20261111T102030Z');
+    assert.equal(headers['X-Security-Token'], 'TOKEN');
+    assert.equal(headers['X-Project-ID'], 'proj-1');
+  });
+
+  test('密钥是两级派生：换 SK 会改签名，换 AK 也会改', () => {
+    const base = {
+      method: 'GET' as const,
+      url: 'https://officeace.cn-southwest-2.huaweicloud-agentarts.com/v1/subscription',
+      now: new Date('2026-11-11T10:20:30Z'),
+    };
+    const of = (accessKeyId: string, secretAccessKey: string): string =>
+      signHuaweiV11({ ...base, credentials: { accessKeyId, secretAccessKey } })['Authorization'] ?? '';
+    const original = of('AKID', 'SECRET');
+    assert.notEqual(of('AKID', 'OTHER'), original, '换 SK 签名必须变');
+    assert.notEqual(of('OTHER', 'SECRET'), original, '换 AK 签名必须变');
+    assert.equal(of('AKID', 'SECRET'), original, '同输入必须稳定');
+  });
+
+  test('同输入两次签名逐字节一致（X-Sdk-Date 固定时）', () => {
+    const options = {
+      method: 'GET' as const,
+      url: 'https://officeace.cn-southwest-2.huaweicloud-agentarts.com/v1/subscription',
+      credentials: { accessKeyId: 'AK', secretAccessKey: 'SK' },
+      now: new Date('2026-11-11T00:00:00Z'),
+    };
+    assert.equal(signHuaweiV11(options)['Authorization'], signHuaweiV11(options)['Authorization']);
   });
 });
 
