@@ -15,16 +15,28 @@ import type { GatewayCredential } from '../types.ts';
 import { huaweiBasicAuth } from '../auth/sign.ts';
 import { UpstreamError, classifyFailure } from './errors.ts';
 
-/** 目录里的一行模型；字段全部由 id 推断，上游只回 id。 */
+/**
+ * 目录里的一行模型。
+ *
+ * 上游 `/models` 只保证 `id` 一项；下面三项是「上游给了就用上游的，没给才用本地兜底」：
+ * 兜底值只用于 DSH 侧预算（`pi-ai` 的 Model 必须有这两个数字），**界面不展示**，
+ * 免得把推断出来的「上下文 1M」印成上游读数。
+ */
 export interface GatewayModel {
   readonly id: string;
   /** 展示名；与 `id` 相同，上游不给人类可读名。 */
   readonly name: string;
   readonly contextWindow: number;
   readonly maxTokens: number;
-  /** 由 id 推断（`vl` / `vision` / `multimodal`）；不可靠时为 `false`，宁可不发图。 */
+  /** 上游声明了模态就用它；否则按 id 猜（`vl` / `vision` / `multimodal`），猜不到按纯文本。 */
   readonly supportsImages: boolean;
 }
+
+/** 各家 `/models` 里常见的上下文窗口字段名（OpenRouter / vLLM / 自建网关各有各的写法）。 */
+const CONTEXT_KEYS = ['context_length', 'context_window', 'max_context_length', 'max_input_tokens', 'max_context_tokens'] as const;
+
+/** 输出上限的常见字段名。 */
+const OUTPUT_KEYS = ['max_output_tokens', 'max_completion_tokens', 'output_tokens'] as const;
 
 /** 首帧判定的缓冲上限：超过就放弃判定直接透传，避免把无限流扣在内存里。 */
 const MAX_PROBE_BYTES = 64 * 1024;
@@ -60,16 +72,21 @@ export async function listModels(gateway: GatewayCredential, signal?: AbortSigna
   const models: GatewayModel[] = [];
   const seen = new Set<string>();
   for (const row of rows) {
-    const id = typeof row === 'string' ? row.trim() : firstString(asRecord(row)?.['id']);
+    const record = asRecord(row);
+    const id = typeof row === 'string' ? row.trim() : firstString(record?.['id']);
     // 去重：上游目录里偶有同 id 重复行，重复注册会让模型选择器出现两行同款。
     if (id === undefined || seen.has(id)) continue;
     seen.add(id);
+    // 上游带了窗口/输出/模态就用上游的；没带才落回本地常量与 id 猜测。
+    const contextWindow = record === undefined ? undefined : positiveInt(record, CONTEXT_KEYS);
+    const maxTokens = record === undefined ? undefined : positiveInt(record, OUTPUT_KEYS);
+    const vision = record === undefined ? undefined : upstreamVision(record);
     models.push({
       id,
       name: id,
-      contextWindow: CONTEXT_WINDOW,
-      maxTokens: MAX_OUTPUT_TOKENS,
-      supportsImages: /vl|vision|multimodal/i.test(id),
+      contextWindow: contextWindow ?? CONTEXT_WINDOW,
+      maxTokens: maxTokens ?? MAX_OUTPUT_TOKENS,
+      supportsImages: vision ?? /vl|vision|multimodal/i.test(id),
     });
   }
   if (models.length === 0) {
@@ -323,6 +340,33 @@ function parseJson(text: string): unknown {
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
   return value as Record<string, unknown>;
+}
+
+/** 取第一个正整数；数字或纯数字字符串都认，其余一律跳过。 */
+function positiveInt(record: Record<string, unknown>, keys: readonly string[]): number | undefined {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) return Math.floor(value);
+    if (typeof value === 'string' && /^\d+$/u.test(value.trim())) {
+      const parsed = Number.parseInt(value.trim(), 10);
+      if (parsed > 0) return parsed;
+    }
+  }
+  return undefined;
+}
+
+/** 上游若声明了模态，就按它判视觉能力；读不到返回 `undefined`（交给 id 猜测）。 */
+function upstreamVision(record: Record<string, unknown>): boolean | undefined {
+  for (const key of ['supports_vision', 'supportsVision', 'vision']) {
+    const flag = record[key];
+    if (typeof flag === 'boolean') return flag;
+  }
+  const lists = [record['input_modalities'], asRecord(record['architecture'])?.['input_modalities']];
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    return list.some((item) => typeof item === 'string' && /image|vision|multimodal/i.test(item));
+  }
+  return undefined;
 }
 
 /** 取第一个非空字符串；其余类型一律跳过。 */

@@ -14,7 +14,7 @@
 export const PROVIDER = 'officeace';
 
 /** 插件版本号（卡片与日志显示）。与 `package.json` 的 `version` 一致，由 gate 校验。 */
-export const VERSION = '0.0.8';
+export const VERSION = '0.0.9';
 
 /** 设置页命名空间。 */
 export const SETTINGS_NS = 'officeace';
@@ -135,7 +135,10 @@ export const STREAM_IDLE_TIMEOUT_MS = 180_000;
  */
 export const MAX_OUTPUT_TOKENS = 131_072;
 
-/** 果办模型的上下文窗口（目录接口不给，统一按 1M 报）。 */
+/**
+ * 上下文窗口的兜底值：果办 `/models` 不返回窗口，若某行也没带 `context_length` 之类
+ * 的字段，就按这个数报给 DSH（`pi-ai` 的 Model 必须有值）；界面不拿它当上游读数展示。
+ */
 export const CONTEXT_WINDOW = 1_000_000;
 
 /** 提前多久续期 STS（权限约 1 小时，留足余量）。 */

@@ -60,7 +60,8 @@
     /* 单栏：顶部一行横向板块导航，下面当前板块的内容；窗口窄了导航自动折行。 */
     '.dshc-body{display:flex;flex-direction:column;gap:16px;min-width:0}',
     /* 导航是「下划线标签页」：文字等分铺满一行，选中项用品牌色下划线，线压在下边框上。 */
-    '.dshc-nav{display:flex;flex-direction:row;flex-wrap:wrap;justify-content:space-between;gap:0 18px;padding:0 2px;border-bottom:1px solid var(--dsw-alias-border-l1)}',
+    /* 板块导航：两项紧挨着靠左排（用户要求「模型」紧贴「账号」），不撑满整行。 */
+    '.dshc-nav{display:flex;flex-direction:row;flex-wrap:wrap;justify-content:flex-start;gap:0 20px;padding:0 2px;border-bottom:1px solid var(--dsw-alias-border-l1)}',
     '.dshc-nav-item{display:flex;align-items:center;height:32px;padding:0 1px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:transparent;font:inherit;font-size:13px;line-height:18px;font-weight:400;color:var(--dsw-alias-label-secondary);text-align:center;cursor:pointer;white-space:nowrap;transition:color .12s ease,border-color .12s ease}',
     '.dshc-nav-item:hover{color:var(--dsw-alias-label-primary)}',
     '.dshc-nav-item[aria-selected="true"]{border-bottom-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-primary);font-weight:500}',
@@ -89,10 +90,8 @@
     '.dshc-model:hover:not(:disabled){border-color:var(--dsw-alias-brand-primary)}',
     '.dshc-model:disabled{opacity:.55;cursor:default}',
     '.dshc-model[data-enabled="false"] .dshc-model-name{color:var(--dsw-alias-label-tertiary);font-weight:400}',
-    '.dshc-model[data-enabled="false"] .dshc-model-meta{color:var(--dsw-alias-label-tertiary)}',
     '.dshc-model:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
     '.dshc-model-name{padding-right:20px;font-size:13px;line-height:18px;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-    '.dshc-model-meta{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}',
     '.dshc-model-check{position:absolute;top:8px;right:8px;display:flex;align-items:center;justify-content:center;width:15px;height:15px;border:1px solid var(--dsw-alias-border-l3);border-radius:4px;color:var(--dsw-alias-bg-layer-1)}',
     '.dshc-model-check[data-checked="true"]{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-brand-primary)}',
 
@@ -208,10 +207,8 @@
     groupModels: '模型',
     modelsLabel: '可用模型',
     modelsHint: '勾选要出现在 DSH 模型选择器里的模型（已勾选 {checked} / {total}），至少保留一个。',
-    modelsEmpty: '目录还是空的：先在「账号」里加一个账号，或去「账号 → 其它」点刷新。',
-    modelContext: '上下文 {value}',
-    modelOutput: '输出 {value}',
-    modelVision: '支持图片',
+    modelsEmpty: '目录还是空的：模型只从果办上游 /models 取，先确认「账号」里有可用账号，再回「账号」板块点「重新读取状态」。',
+    hostStale: 'DSH 里还跑着旧版宿主（v{version}），页面已是新版：勾选这类新动作会被它拒绝。完全退出 DSH（含托盘图标）再启动一次即可。',
 
     sectionOther: '其它',
     quotaLabel: '显示额度读数',
@@ -293,10 +290,8 @@
     groupModels: 'Models',
     modelsLabel: 'Available models',
     modelsHint: 'Checked models appear in the DSH model picker ({checked}/{total} checked); keep at least one.',
-    modelsEmpty: 'The catalog is still empty: add an account under Accounts, or reload from Accounts → Other.',
-    modelContext: 'context {value}',
-    modelOutput: 'output {value}',
-    modelVision: 'images',
+    modelsEmpty: 'The catalog is still empty: models come only from the upstream /models call. Check that Accounts has a usable account, then press Reload status on the Accounts tab.',
+    hostStale: 'DSH is still running an old host (v{version}) while the page is new, so new actions like checking models get rejected. Quit DSH completely (tray included) and start it again.',
 
     sectionOther: 'Other',
     quotaLabel: 'Show quota',
@@ -498,24 +493,6 @@
         if (typeof account.label === 'string' && account.label !== '') return account.label;
         if (typeof account.userName === 'string' && account.userName !== '') return account.userName;
         return String(account.id || '').slice(-8);
-      }
-
-      /** 上下文档位缩成 1M / 131k：卡片一行放得下，也不失真。 */
-      function compactCount(value) {
-        if (typeof value !== 'number' || !isFinite(value) || value <= 0) return '—';
-        if (value >= 1000000) return String(Math.round(value / 100000) / 10) + 'M';
-        if (value >= 1000) return String(Math.round(value / 1000)) + 'k';
-        return String(value);
-      }
-
-      /** 模型卡片副标题：上下文 · 输出 ·（支持图片时）图片。 */
-      function modelMetaText(model, t) {
-        var parts = [
-          format(t('modelContext'), { value: compactCount(model.contextWindow) }),
-          format(t('modelOutput'), { value: compactCount(model.maxTokens) })
-        ];
-        if (model.supportsImages === true) parts.push(t('modelVision'));
-        return parts.join(' · ');
       }
 
       function sourceText(account, t) {
@@ -869,6 +846,21 @@
             }, notice.text)
           : null;
 
+        /**
+         * 宿主能力握手：新版快照带 `features`，旧宿主没有这个字段 —— 它的动作白名单里
+         * 没有 `toggle-model`，点了只会收到「未知动作」。这不是页面 bug，是 DSH 进程
+         * 还停在旧宿主上：整进程退出再启动才会加载新代码。
+         */
+        var hostFeatures = view !== undefined && Array.isArray(view.features) ? view.features : [];
+        var hostStale = view !== undefined && hostFeatures.indexOf('toggle-model') === -1;
+        var staleRow = hostStale
+          ? h(NoteRow, {
+              key: 'stale',
+              tone: 'warn',
+              text: format(t('hostStale'), { version: view.version === undefined ? '—' : view.version })
+            })
+          : null;
+
         var paneRows;
         if (activeTab === 'models') {
           /* 模型页：勾选表。勾上的才发给 DSH，选择器里就只出现这些。 */
@@ -902,13 +894,12 @@
                     'data-enabled': enabled ? 'true' : 'false',
                     'aria-checked': enabled ? 'true' : 'false',
                     title: model.id,
-                    disabled: busy,
+                    disabled: busy || hostStale,
                     onClick: function () {
                       void run('toggle-model', { modelId: model.id, enabled: !enabled });
                     }
                   },
                     h('span', { className: 'dshc-model-name' }, name),
-                    h('span', { className: 'dshc-model-meta' }, modelMetaText(model, t)),
                     h('span', {
                       className: 'dshc-model-check',
                       'data-checked': enabled ? 'true' : 'false',
@@ -1050,6 +1041,8 @@
 
           paneRows = accountGroups;
         }
+
+        if (staleRow !== null) paneRows = [staleRow].concat(paneRows);
 
         return h('div', { className: 'dshc-root' },
           h(PageHead, {

@@ -180,6 +180,10 @@ export interface ModelView {
   readonly id: string;
   /** 展示名；上游不给人类可读名时等于 `id`。 */
   readonly name: string;
+  /**
+   * 上下文/输出档位：上游 `/models` 不返回它们，这里是**本地给 DSH 做预算的兜底值**，
+   * 界面不再展示（不编造「上游说 1M」这种读数）。
+   */
   readonly contextWindow: number;
   readonly maxTokens: number;
   readonly supportsImages: boolean;
@@ -202,8 +206,13 @@ export interface StatusSnapshot {
   readonly desktopDetected: boolean;
   /** 桌面端探测不到时的人话原因。 */
   readonly desktopReason?: string;
-  /** 目录里的全部模型（勾选状态见每条的 `enabled`）；空目录也至少有兜底表。 */
+  /** 目录里的全部模型（勾选状态见每条的 `enabled`）；模型只来自上游，取不到就是空数组。 */
   readonly models: readonly ModelView[];
+  /**
+   * 宿主能力标记（如 `toggle-model`）。旧宿主的快照没有这个字段，浏览器半边据此
+   * 提示「DSH 进程还停在旧版，请整进程重启」—— 否则新界面的动作会被 400 静默拒掉。
+   */
+  readonly features?: readonly string[];
 }
 
 /** 动作入口的白名单联合；路由层据此拒绝任意调用。 */

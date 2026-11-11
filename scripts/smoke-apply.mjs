@@ -16,7 +16,7 @@
  */
 
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
@@ -24,6 +24,47 @@ import { Context } from '@deepseek-ai/cordis';
 /** 状态写进临时目录：自检不该改用户的真实开关。 */
 const tempHome = mkdtempSync(join(tmpdir(), 'dshc-smoke-'));
 process.env.DSH_HOME = tempHome;
+
+/** 上游 `/models` 的桩：目录只能来自这里，本地不再有兜底表。 */
+const UPSTREAM_MODELS = ['glm-5.3', 'deepseek-v4.1-flash'];
+
+/** 造一个只带模型网关凭据的导入账号；没有它刷新动作没有凭据可发。 */
+const seededAccountId = 'acc_0123456789abcdef';
+const vaultDir = join(tempHome, '.huaweicloud-connect', 'officeace-vault');
+mkdirSync(vaultDir, { recursive: true });
+writeFileSync(
+  join(vaultDir, seededAccountId + '.json'),
+  JSON.stringify({
+    schemaVersion: 1,
+    account: {
+      id: seededAccountId,
+      accountKey: 'smoke@example.com',
+      label: 'smoke',
+      userId: 'smoke-user',
+      userName: 'smoke@example.com',
+      origin: 'import',
+      gateway: { base: 'http://127.0.0.1:9/v2', appKey: 'smoke-key', appSecret: 'smoke-secret' },
+      savedAtMs: 0,
+      syncedAtMs: 0,
+    },
+  }),
+  'utf8'
+);
+
+/** 拦下真网络：只认 `/models`，其余原样交给真 fetch（自检不该连上游）。 */
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  const url = typeof input === 'string' ? input : String(input?.url ?? input);
+  if (url.endsWith('/models')) {
+    return new Response(
+      JSON.stringify({
+        data: UPSTREAM_MODELS.map((id) => ({ id, object: 'model', created: 0, owned_by: 'system' })),
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    );
+  }
+  return realFetch(input, init);
+};
 
 /** 记录注册结果。 */
 const registered = {
@@ -141,7 +182,24 @@ if (actionRoute === undefined || statusRoute === undefined) {
 
 /** 只在没有更早的问题时继续：前面坏了，后面的失败都是噪音。 */
 if (problems.length === 0 && actionRoute !== undefined && statusRoute !== undefined) {
-  // ── 1. 取消勾选一个模型：动作必须成功，并且广播一次 adapter 更新 ──────────
+  // ── 1. 目录只来自上游：refresh 真走一遍路由 → 桩 /models → adapter 广播 ────
+  const refreshRes = fakeResponse();
+  actionRoute.handler(fakeRequest({ body: JSON.stringify({ action: 'refresh' }) }), refreshRes);
+  await refreshRes.done;
+  const refreshReply = JSON.parse(refreshRes.payload);
+  if (refreshRes.status !== 200 || refreshReply.ok !== true) {
+    problems.push(`refresh 动作失败：${refreshRes.status} ${refreshRes.payload}`);
+  }
+  if (registered.replaceCalls !== 1) {
+    problems.push(`目录首次装载应广播 1 次 adapter 更新，实际 ${String(registered.replaceCalls)} 次`);
+  }
+  const refreshed = Array.isArray(refreshReply.status?.models) ? refreshReply.status.models : [];
+  const refreshedIds = refreshed.map((entry) => entry.id);
+  if (refreshedIds.join(',') !== UPSTREAM_MODELS.join(',')) {
+    problems.push(`刷新后的目录应与上游桩逐条一致，实际 ${JSON.stringify(refreshedIds)}`);
+  }
+
+  // ── 2. 取消勾选一个模型：动作必须成功，并且广播一次 adapter 更新 ──────────
   const actionRes = fakeResponse();
   actionRoute.handler(fakeRequest({ body: JSON.stringify({ action: 'toggle-model', modelId: 'glm-5.3', enabled: false }) }), actionRes);
   await actionRes.done;
@@ -149,11 +207,11 @@ if (problems.length === 0 && actionRoute !== undefined && statusRoute !== undefi
   if (actionRes.status !== 200 || actionReply.ok !== true) {
     problems.push(`toggle-model 动作失败：${actionRes.status} ${actionRes.payload}`);
   }
-  if (registered.replaceCalls !== 1) {
-    problems.push(`勾选变化应广播 1 次 adapter 更新，实际 ${String(registered.replaceCalls)} 次`);
+  if (registered.replaceCalls !== 2) {
+    problems.push(`勾选变化应再广播 1 次 adapter 更新，实际 ${String(registered.replaceCalls)} 次`);
   }
 
-  // ── 2. 状态落盘：取消名单经界面动作写进了插件状态文件 ────────────────────
+  // ── 3. 状态落盘：取消名单经界面动作写进了插件状态文件 ────────────────────
   const statePath = join(tempHome, '.huaweicloud-connect', 'dsh-connect-huaweicloud-state.json');
   if (!existsSync(statePath)) {
     problems.push(`状态文件没写出来：${statePath}`);
@@ -180,6 +238,10 @@ if (problems.length === 0 && actionRoute !== undefined && statusRoute !== undefi
     }
   }
   if (status.defaultModel !== undefined) problems.push('status 里还留着旧的 defaultModel 字段');
+  // 能力握手：浏览器半边靠它识别「宿主还是旧版」，缺了就会去点一个不存在的动作。
+  if (!Array.isArray(status.features) || !status.features.includes('toggle-model')) {
+    problems.push(`status.features 里没有 toggle-model，旧宿主检测会失效：${JSON.stringify(status.features)}`);
+  }
 
   // ── 4. 模型发现只返回勾上的那些 ──────────────────────────────────────────
   const found = await registered.discovery[0].discover({ provider: 'officeace', settingsNs: 'officeace' });
@@ -210,6 +272,7 @@ for (const dispose of disposers) {
   }
 }
 
+globalThis.fetch = realFetch;
 rmSync(tempHome, { recursive: true, force: true });
 
 console.log(

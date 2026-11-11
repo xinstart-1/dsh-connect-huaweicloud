@@ -6,8 +6,8 @@
  *
  * 三条不变量：
  * 1. 任何动作的返回值都不含令牌 —— 页面能拿到的只有归一好的展示数据。
- * 2. 目录永远有值（最差是兜底表）。空目录会让模型选择器整组消失，而那个空选择器
- *    不会自己恢复（除非重启），所以「拉目录失败」只能保留旧值，不能清空。
+ * 2. 目录只来自上游 `/models`：没有兜底表，第一份目录拿到之前它是空的。所以「拉目录
+ *    失败」只能保留旧值、不能清空 —— 一次抖动不该让选择器里的模型全消失。
  * 3. 额度只在有新鲜读数时参与展示；读不到就是不显示，绝不显示 0（会被读成「额度用完」）。
  *
  * @module dsh-connect-huaweicloud/host/runtime
@@ -31,24 +31,6 @@ import type { LoginManager } from './login.ts';
 import { pickAccount } from './pool.ts';
 import type { QuotaReader } from './quota.ts';
 import type { StatusInput } from './status.ts';
-
-/** 兜底目录：没有任何可用凭据时也让分组可见（选中会报错，但比空分组好提示）。 */
-export const FALLBACK_MODELS: readonly GatewayModel[] = [
-  'deepseek-v4.1-flash',
-  'deepseek-v4-flash',
-  'deepseek-v4-pro',
-  'glm-5.3',
-  'glm-5.2',
-  'glm-5.1',
-  'kimi-k3',
-].map((id) => ({
-  id,
-  name: id,
-  contextWindow: 1_000_000,
-  maxTokens: 131_072,
-  // 果办目录里没有对多模态的可靠标记，一律按纯文本处理：把图发给纯文本模型是硬拒绝。
-  supportsImages: false,
-}));
 
 /** 桌面端探测结果的缓存时长：每次探测要起 PowerShell，约 400 ms。 */
 const DESKTOP_PROBE_TTL_MS = 10 * 60 * 1000;
@@ -148,7 +130,8 @@ export function filterEnabledModels(
 export function createRuntime(options: RuntimeOptions): Runtime {
   const now = options.now ?? ((): number => Date.now());
 
-  let catalog: readonly GatewayModel[] = FALLBACK_MODELS;
+  // 目录只来自上游 `/models`：没有兜底表，取不到就是空的（宁可没有模型，也不编造）。
+  let catalog: readonly GatewayModel[] = [];
   let desktop: DesktopProbe = { installed: false, reason: 'desktop-missing', accounts: [] };
   let desktopProbedAtMs = 0;
   let activeId: string | undefined;
@@ -214,7 +197,7 @@ export function createRuntime(options: RuntimeOptions): Runtime {
         return message;
       }
     }
-    options.warn('没有可用账号，模型目录保持兜底表');
+    options.warn('没有可用账号，模型目录保持为空');
     return '没有可用账号';
   };
 

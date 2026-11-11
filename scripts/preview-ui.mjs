@@ -13,7 +13,8 @@
  *
  * 用法：`node scripts/preview-ui.mjs` 起预览服务，浏览器打开打印出的地址。
  *      `node scripts/preview-ui.mjs --light` 默认浅色主题。
- *      `node scripts/preview-ui.mjs --tab=pool` 直接预览某个板块。
+ *      `node scripts/preview-ui.mjs --tab=models` 直接预览某个板块。
+ *      `node scripts/preview-ui.mjs --stale` 模拟「宿主还是旧版」的提示条。
  *      `node scripts/preview-ui.mjs --check` 只做装配自检，供 gate 使用。
  */
 
@@ -53,8 +54,14 @@ export function extractAssets(source) {
   return { css, zh: dictOf('zh'), en: dictOf('en') };
 }
 
-/** 造一份演示用的状态快照：覆盖可用/不可用/无网关/无 STS 四种账号。 */
-function demoSnapshot(nowMs, version) {
+/**
+ * 造一份演示用的状态快照：覆盖可用/不可用/无网关/无 STS 四种账号。
+ *
+ * @param nowMs - 当前时间，卡片上的相对时间拿它算。
+ * @param version - 页头显示的宿主版本。
+ * @param stale - `true` 时故意不给 `features`，模拟「DSH 还跑着旧宿主」，用来看提示条版式。
+ */
+function demoSnapshot(nowMs, version, stale = false) {
   return {
     version,
     accounts: [
@@ -115,14 +122,16 @@ function demoSnapshot(nowMs, version) {
     login: { phase: 'idle', startedAtMs: nowMs },
     desktopDetected: false,
     desktopReason: 'desktop-missing',
+    /* 目录只来自上游：上游只给 id，卡片也只展示 id（窗口/输出等本地兜底值不上界面）。 */
     models: [
-      { id: 'deepseek-v4.1-flash', name: 'deepseek-v4.1-flash', contextWindow: 1_000_000, maxTokens: 131_072, supportsImages: false, enabled: true },
-      { id: 'deepseek-v4-pro', name: 'deepseek-v4-pro', contextWindow: 1_000_000, maxTokens: 131_072, supportsImages: false, enabled: true },
-      { id: 'glm-5.3', name: 'glm-5.3', contextWindow: 1_000_000, maxTokens: 131_072, supportsImages: false, enabled: false },
-      { id: 'kimi-k3', name: 'kimi-k3', contextWindow: 1_000_000, maxTokens: 131_072, supportsImages: false, enabled: true },
-      { id: 'deepseek-v4.1-flash-vl', name: 'deepseek-v4.1-flash-vl', contextWindow: 200_000, maxTokens: 32_768, supportsImages: true, enabled: false },
-      { id: 'glm-5.2', name: 'glm-5.2', contextWindow: 1_000_000, maxTokens: 131_072, supportsImages: false, enabled: true },
+      { id: 'deepseek-v4.1-flash', name: 'deepseek-v4.1-flash', enabled: true },
+      { id: 'deepseek-v4-pro', name: 'deepseek-v4-pro', enabled: true },
+      { id: 'glm-5.3', name: 'glm-5.3', enabled: false },
+      { id: 'kimi-k3', name: 'kimi-k3', enabled: true },
+      { id: 'deepseek-v4.1-flash-vl', name: 'deepseek-v4.1-flash-vl', enabled: false },
+      { id: 'glm-5.2', name: 'glm-5.2', enabled: true },
     ],
+    ...(stale ? {} : { features: ['toggle-model'] }),
   };
 }
 
@@ -428,7 +437,7 @@ const invokedDirectly = process.argv[1] !== undefined && process.argv[1].endsWit
 if (invokedDirectly) {
   const source = await readFile(resolve('src/client/bundle.js'), 'utf8');
   const { version } = JSON.parse(await readFile(resolve('package.json'), 'utf8'));
-  const snapshot = demoSnapshot(Date.now(), version);
+  const snapshot = demoSnapshot(Date.now(), version, process.argv.includes('--stale'));
 
   const runtime = createPreviewRuntime(snapshot).boot(source);
   const css = runtime.css;

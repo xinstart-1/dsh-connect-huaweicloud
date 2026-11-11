@@ -102,6 +102,8 @@ export function createStatus(deps: StatusDeps): (input: StatusInput) => Promise<
       desktopDetected: input.desktop.installed,
       ...(input.desktop.reason === undefined ? {} : { desktopReason: input.desktop.reason }),
       models: input.models,
+      /* 能力握手：浏览器半边靠它判断宿主是不是同一版。新增动作时在这里登记。 */
+      features: ['toggle-model'],
     };
   };
 }
