@@ -10,8 +10,29 @@ import { createHash, createPublicKey, createVerify, randomBytes } from 'node:cry
 import { newDpopKey, signDpopProof } from '../src/auth/dpop.ts';
 import { huaweiBasicAuth, signHuaweiRequest } from '../src/auth/sign.ts';
 import { fetchGateway } from '../src/auth/subscription.ts';
+import { normalizeToken } from '../src/auth/oauth.ts';
 import { STS_TOKEN_URL } from '../src/constants.ts';
 import type { StsCredential } from '../src/types.ts';
+
+/** 造一份能通过凭据检查的 token 响应。 */
+function tokenResponse(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    credentials: {
+      access_key_id: 'AK',
+      secret_access_key: 'SK',
+      security_token: 'ST',
+      project_id: 'proj',
+      expiration: '2026-01-01T00:00:00Z',
+    },
+    ...extra,
+  };
+}
+
+/** 打一个最简 JWT（header 无意义、payload 可控、签名占位）。 */
+function fakeIdToken(claims: Record<string, unknown>): string {
+  const encode = (value: object): string => Buffer.from(JSON.stringify(value)).toString('base64url');
+  return `${encode({ alg: 'RS256' })}.${encode(claims)}.c2ln`;
+}
 
 /** 把 base64url 段解成对象。 */
 function decodeSegment(segment: string): Record<string, unknown> {
@@ -21,6 +42,41 @@ function decodeSegment(segment: string): Record<string, unknown> {
 /** P-256 的阶；低 S 归一化要拿它做上界。 */
 const P256_ORDER = BigInt('0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551');
 const P256_HALF = P256_ORDER >> 1n;
+
+describe('token 响应归一：domainId 的取值链', () => {
+  const jwk = newDpopKey();
+
+  test('主账号形状：顶层 domain_id 直接取到', () => {
+    const credential = normalizeToken(tokenResponse({ domain_id: 'domain-main' }), jwk);
+    assert.equal(credential.domainId, 'domain-main');
+  });
+
+  test('IAM 子用户形状：顶层没有 domain_id，从 id_token 声明里取', () => {
+    // 子用户登录时华为不回顶层 domain_id；scope=openid 的 id_token 里才有。
+    const credential = normalizeToken(
+      tokenResponse({ id_token: fakeIdToken({ sub: 'iam-user-9', domain_id: 'parent-domain' }) }),
+      jwk,
+    );
+    assert.equal(credential.domainId, 'parent-domain', '声明里的 domain_id 优先于 sub');
+  });
+
+  test('id_token 只有 sub → 用 sub 当身份串（派生 id 只需要稳定）', () => {
+    const credential = normalizeToken(tokenResponse({ id_token: fakeIdToken({ sub: 'iam-user-9' }) }), jwk);
+    assert.equal(credential.domainId, 'iam-user-9');
+  });
+
+  test('续期形状：什么身份字段都没有 → domainId 留空串，不抛（续期路径容忍）', () => {
+    const credential = normalizeToken(tokenResponse(), jwk);
+    assert.equal(credential.domainId, '');
+    // AK/SK 已在，凭据本体完整。
+    assert.equal(credential.accessKeyId, 'AK');
+    assert.equal(credential.refreshToken, '');
+  });
+
+  test('缺 AK/SK/security_token 仍硬失败', () => {
+    assert.throws(() => normalizeToken({ credentials: { access_key_id: 'AK' } }, jwk), /缺少凭据/);
+  });
+});
 
 describe('DPoP', () => {
   test('生成的 proof：三段、header 带公钥且不含私钥', () => {

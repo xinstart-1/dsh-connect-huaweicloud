@@ -369,9 +369,16 @@ export function createAccounts(deps: AccountsDeps, options: AccountsOptions = {}
     async adopt(credential) {
       // `StsCredential` 里没有 userId 字段，`domainId` 是响应中唯一稳定的账号身份串：
       // 同一账号重新登录会得到同一个值，因此用它派生 id（契约里的「userId」在登录
-      // 响应里的对应字段就是它）。
+      // 响应里的对应字段就是它）。normalizeToken 的取值链会试顶层 domain_id、
+      // credentials.domain_id 与 id_token 声明（IAM 子用户的形状）；仍为空说明响应
+      // 形状完全陌生，报错让人能区分「取不到」与「没去取」。
       const accountKey = credential.domainId.trim();
-      if (accountKey === '') throw new Error('登录结果里缺少 domainId，无法确定账号身份');
+      if (accountKey === '') {
+        throw new Error(
+          '登录结果里缺少 domainId，无法确定账号身份' +
+            '（AK/SK/security_token 均已收到；顶层、credentials 与 id_token 声明里都没有身份字段）',
+        );
+      }
       const id = accountIdFor(accountKey);
       const existing = await deps.vault.get(id);
 

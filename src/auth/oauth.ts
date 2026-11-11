@@ -363,11 +363,22 @@ async function requestToken(
  * 响应里没有 refresh_token 时留空串：华为每次续期都换一个新 token，旧的那份此刻已
  * 失效，不能拿它顶替（那样下一次续期必然被拒）。
  *
+ * `domainId` 的取值链（按优先级）：
+ * 1. 顶层 `domain_id` —— 主账号的形状；
+ * 2. `credentials.domain_id` —— 字段位置浮动的兜底；
+ * 3. `id_token`（JWT）声明里的 `domain_id` —— **IAM 子用户**登录时顶层没有这个字段，
+ *    身份声明只在 id_token 里（scope=openid 时华为必带 id_token）；
+ * 4. id_token 声明里的 `sub` / `user_id` —— 连声明里都没写 domain 的最后退路：
+ *    派生账号 id 只需要一个**稳定**的身份串，sub 就是。
+ *
+ * 全部落空时留空串：续期路径（refresh 响应常不带身份字段）允许它为空；登录路径
+ * （`accounts.adopt`）才把它当硬错误。
+ *
  * @param json - 已解析的响应体。
  * @param dpopPrivateJwk - 本次请求用的私钥，与 refresh_token 绑定。
  * @throws 缺 AK/SK/security_token 时。
  */
-function normalizeToken(json: unknown, dpopPrivateJwk: DpopJwk): StsCredential {
+export function normalizeToken(json: unknown, dpopPrivateJwk: DpopJwk): StsCredential {
   const credentials = asRecord(asRecord(json)['credentials']);
   const accessKeyId = pickString(credentials, 'access_key_id', 'AccessKeyID');
   const secretAccessKey = pickString(credentials, 'secret_access_key', 'SecretAccessKey');
@@ -376,6 +387,12 @@ function normalizeToken(json: unknown, dpopPrivateJwk: DpopJwk): StsCredential {
     throw new Error('换 token 响应缺少凭据');
   }
   const root = asRecord(json);
+  const claims = idTokenClaims(root);
+  const domainId =
+    pickString(root, 'domain_id', 'domainID') ||
+    pickString(credentials, 'domain_id', 'domainID') ||
+    pickString(claims, 'domain_id', 'domainID') ||
+    pickString(claims, 'sub', 'user_id');
   return {
     accessKeyId,
     secretAccessKey,
@@ -384,8 +401,31 @@ function normalizeToken(json: unknown, dpopPrivateJwk: DpopJwk): StsCredential {
     expiresAt: pickString(credentials, 'expiration', 'Expiration'),
     refreshToken: pickString(root, 'refresh_token', 'RefreshToken'),
     dpopPrivateJwk,
-    domainId: pickString(root, 'domain_id'),
+    domainId,
   };
+}
+
+/**
+ * 解码 `id_token`（JWT）的 payload 声明。
+ *
+ * 只解不验：响应是 TLS 通道里从华为直接拿到的，声明仅用于派生账号身份，不承载授权。
+ * 形状不对、解不开都返回空对象 —— 身份取不到走后面的错误路径，不在这一步炸。
+ *
+ * @param root - token 响应的顶层字段。
+ * @returns 声明表；没有 id_token 或解不开时为空对象。
+ */
+function idTokenClaims(root: Record<string, unknown>): Record<string, unknown> {
+  const raw = pickString(root, 'id_token', 'idToken');
+  if (raw === '') return {};
+  const parts = raw.split('.');
+  if (parts.length < 2) return {};
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(parts[1]!, 'base64url').toString('utf8'));
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as Record<string, unknown>;
+  } catch {
+    return {};
+  }
 }
 
 /**
