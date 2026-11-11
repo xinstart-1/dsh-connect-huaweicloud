@@ -388,11 +388,19 @@ export function normalizeToken(json: unknown, dpopPrivateJwk: DpopJwk): StsCrede
   }
   const root = asRecord(json);
   const claims = idTokenClaims(root);
+  // STS 响应体不带任何用户字段（officeace-auth 参考实现的原话：STS answers with no
+  // user fields）；登录者的身份在 refresh_token 的 payload 里 —— `user_profile` 声明。
+  const profile = refreshTokenProfile(pickString(root, 'refresh_token', 'RefreshToken'));
   const domainId =
     pickString(root, 'domain_id', 'domainID') ||
     pickString(credentials, 'domain_id', 'domainID') ||
     pickString(claims, 'domain_id', 'domainID') ||
-    pickString(claims, 'sub', 'user_id');
+    pickString(claims, 'sub', 'user_id') ||
+    // user_profile 里的顺序照参考实现：principal_urn（iam::<domain>:user:<名>，每个
+    // 用户一个）→ user_id → account_id（同域的子用户会撞，所以垫底）。
+    pickString(profile, 'principal_urn') ||
+    pickString(profile, 'user_id') ||
+    pickString(profile, 'account_id');
   return {
     accessKeyId,
     secretAccessKey,
@@ -417,15 +425,59 @@ export function normalizeToken(json: unknown, dpopPrivateJwk: DpopJwk): StsCrede
 function idTokenClaims(root: Record<string, unknown>): Record<string, unknown> {
   const raw = pickString(root, 'id_token', 'idToken');
   if (raw === '') return {};
-  const parts = raw.split('.');
-  if (parts.length < 2) return {};
+  return decodeJwtPayload(raw) ?? {};
+}
+
+/** base64url 段 → JSON 对象；形状不对或解不开返回 `undefined`。 */
+function decodeJwtPayload(jwt: string): Record<string, unknown> | undefined {
+  const parts = jwt.split('.');
+  if (parts.length !== 3) return undefined;
   try {
     const parsed: unknown = JSON.parse(Buffer.from(parts[1]!, 'base64url').toString('utf8'));
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
     return parsed as Record<string, unknown>;
   } catch {
-    return {};
+    return undefined;
   }
+}
+
+/**
+ * 从 refresh_token（JWT）的 `user_profile` 声明里读登录者身份。
+ *
+ * `user_profile` 有三种形态，都见过：JSON 对象、JSON 字符串、base64 编码的 JSON。
+ * 字段：`principal_urn`（`iam::<domain>:user:<名>`）、`account_name` / `account_id` /
+ * `user_id` / `domain_name`。取不到返回空对象。
+ *
+ * @param refreshToken - 本次响应的 refresh_token；不是 JWT 时返回空对象。
+ * @returns 身份声明表（可能为空）。
+ */
+function refreshTokenProfile(refreshToken: string): Record<string, unknown> {
+  if (refreshToken === '') return {};
+  const payload = decodeJwtPayload(refreshToken);
+  const raw = payload?.['user_profile'];
+  if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
+    return raw as Record<string, unknown>;
+  }
+  if (typeof raw === 'string' && raw !== '') {
+    // 先当 JSON 字符串试，再当 base64 的 JSON 试——两种写法都有出现过。
+    try {
+      const direct: unknown = JSON.parse(raw);
+      if (direct !== null && typeof direct === 'object' && !Array.isArray(direct)) {
+        return direct as Record<string, unknown>;
+      }
+    } catch {
+      // 不是裸 JSON，继续试 base64。
+    }
+    try {
+      const decoded: unknown = JSON.parse(Buffer.from(raw, 'base64').toString('utf8'));
+      if (decoded !== null && typeof decoded === 'object' && !Array.isArray(decoded)) {
+        return decoded as Record<string, unknown>;
+      }
+    } catch {
+      // 两种都解不开，放弃。
+    }
+  }
+  return {};
 }
 
 /**

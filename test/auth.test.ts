@@ -34,6 +34,11 @@ function fakeIdToken(claims: Record<string, unknown>): string {
   return `${encode({ alg: 'RS256' })}.${encode(claims)}.c2ln`;
 }
 
+/** 造一个带 user_profile 声明的 refresh_token（officeace-auth 参考实现的形态）。 */
+function jwtWithProfile(profile: unknown): string {
+  return `h.${Buffer.from(JSON.stringify({ user_profile: profile })).toString('base64url')}.s`;
+}
+
 /** 把 base64url 段解成对象。 */
 function decodeSegment(segment: string): Record<string, unknown> {
   return JSON.parse(Buffer.from(segment, 'base64url').toString('utf8')) as Record<string, unknown>;
@@ -58,6 +63,35 @@ describe('token 响应归一：domainId 的取值链', () => {
       jwk,
     );
     assert.equal(credential.domainId, 'parent-domain', '声明里的 domain_id 优先于 sub');
+  });
+
+  test('STS 无用户字段的形状：身份在 refresh_token 的 user_profile 里（JSON 字符串）', () => {
+    // 真实抓包形态（officeace-auth 参考实现 tests/codearts.test.mjs:256）：
+    // refresh_token 是 JWT，payload.user_profile 是**JSON 字符串**，要二次解析。
+    const profile = { principal_urn: 'iam::d1:user:alice', user_name: 'alice' };
+    const b64u = (value: object): string => Buffer.from(JSON.stringify(value)).toString('base64url');
+    const refreshToken = `h.${b64u({ user_profile: JSON.stringify(profile) })}.s`;
+    const credential = normalizeToken(tokenResponse({ refresh_token: refreshToken }), jwk);
+    assert.equal(credential.domainId, 'iam::d1:user:alice');
+  });
+
+  test('user_profile 是对象、或 base64 的 JSON，都能取到', () => {
+    // 对象形态：user_profile 直接就是对象。
+    const asObject = normalizeToken(tokenResponse({ refresh_token: jwtWithProfile({ user_id: 'u-1' }) }), jwk);
+    assert.equal(asObject.domainId, 'u-1', '对象形态');
+
+    // base64 JSON 形态：user_profile 是 base64 编码过的 JSON 文本。
+    const encoded = Buffer.from(JSON.stringify({ account_id: 'acct-7' })).toString('base64url');
+    const asBase64 = normalizeToken(tokenResponse({ refresh_token: jwtWithProfile(encoded) }), jwk);
+    assert.equal(asBase64.domainId, 'acct-7', 'base64 JSON 形态');
+  });
+
+  test('身份取 user_profile 的 principal_urn / user_id，不用会撞号的 account_id 做首选', () => {
+    // 同一个 domain 的两个子用户 account_id 相同；per-user 的身份串优先。
+    const b64u = (value: object): string => Buffer.from(JSON.stringify(value)).toString('base64url');
+    const refreshToken = `h.${b64u({ user_profile: { user_id: 'u-2', account_id: 'same-domain' } })}.s`;
+    const credential = normalizeToken(tokenResponse({ refresh_token: refreshToken }), jwk);
+    assert.equal(credential.domainId, 'u-2', 'user_id 优先于 account_id');
   });
 
   test('id_token 只有 sub → 用 sub 当身份串（派生 id 只需要稳定）', () => {

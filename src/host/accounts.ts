@@ -376,7 +376,8 @@ export function createAccounts(deps: AccountsDeps, options: AccountsOptions = {}
       if (accountKey === '') {
         throw new Error(
           '登录结果里缺少 domainId，无法确定账号身份' +
-            '（AK/SK/security_token 均已收到；顶层、credentials 与 id_token 声明里都没有身份字段）',
+            '（AK/SK/security_token 均已收到；顶层、credentials、id_token 声明与 refresh_token ' +
+            '的 user_profile 里都没有身份字段）',
         );
       }
       const id = accountIdFor(accountKey);
