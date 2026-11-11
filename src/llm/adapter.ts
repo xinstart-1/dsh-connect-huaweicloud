@@ -160,6 +160,35 @@ export function createHuaweiCloudAdapter(options: AdapterOptions): HuaweiCloudAd
   const adapter = new PiAiAdapter(config);
 
   /**
+   * 思考档位菜单只列果办真正有的三档。
+   *
+   * pi-ai 的 `getSupportedThinkingLevels()` 里 `minimal` / `low` 是**无条件显示**的
+   * （`models.js`：只有值设成 `null` 且档位是 `xhigh` / `max` 才会被删），所以在模型
+   * 元数据层面最多只能压到 Off/Low/Medium/High 四行，永远会多出上游没有的 Low。
+   *
+   * 真正决定菜单的是这里：`PiAiAdapter.modelInfo()` 把 efforts 从上面那个函数摊出来，
+   * 菜单与 `prepareCall` 的校验都读它。包一层换成上游真实档位 —— 果办只有
+   * 「关思考 / 中强度 / 高强度」三种参数组合，就只给这三行。
+   *
+   * 为什么取 `modelInfo` 而不是别处：它是 adapter 自己的实例方法，`prepareCall` 与
+   * 选择器都走它；换掉 `efforts` 之后，用户选不到上游没有的档，也就不会发出
+   * 上游理解不了的 `reasoning_effort`。
+   */
+  interface ModelInfoLike {
+    reasoning?: { efforts: readonly { id: string; name: string }[]; defaultEffort?: string };
+  }
+  const baseModelInfo = (
+    adapter as unknown as { modelInfo: (...args: never[]) => ModelInfoLike }
+  ).modelInfo.bind(adapter);
+  (adapter as unknown as Record<string, unknown>)['modelInfo'] = (
+    ...args: never[]
+  ): ModelInfoLike => {
+    const info = baseModelInfo(...args);
+    const efforts = upstreamEfforts(info);
+    return efforts === undefined ? info : { ...info, reasoning: { ...info.reasoning, efforts } };
+  };
+
+  /**
    * 选择器读的那条路（`llm.listModels`）由 pi-ai 实现，它只回
    * `provider/id/name/inputModalities/description` —— **没有倍率位**。
    * `registerModelDiscovery` 那条路会再被宿主白名单成固定字段，徽标同样到不了界面，
@@ -194,6 +223,37 @@ export function catalogName(model: GatewayModel): string {
   const base = modelDisplayName(model);
   const rate = coefficientInline(model.coefficient);
   return rate === undefined ? base : `${base} · ${rate}`;
+}
+
+/**
+ * 果办**真正支持**的思考档位，只有这三档。
+ *
+ * 果办没有 DSH 那种七级滑条，它只有三种参数组合（它自己的四个「档位模型」背后就是
+ * 这三种）：关思考、开思考 + medium、开思考 + high。菜单照这三行列，多一行都是骗人 ——
+ * 用户选了上游不认的档，请求要么被忽略、要么报错。
+ *
+ * `id` 就是请求里最终发出去的 `reasoning_effort` 值（见 `protocol/client.ts` 的
+ * `applyThinkingGear`），`name` 是菜单上显示的名字。
+ */
+export const UPSTREAM_EFFORTS = [
+  { id: 'off', name: 'Off' },
+  { id: 'balanced', name: 'Medium' },
+  { id: 'extreme', name: 'High' },
+] as const;
+
+/**
+ * 把 pi-ai 摊出来的档位列表换成上游真实的三档。
+ *
+ * 非推理模型（`reasoning` 缺省）原样返回：那种模型根本没有档位菜单，不该被塞进三档。
+ *
+ * @param info - `modelInfo()` 的返回值。
+ * @returns 三档列表；模型不声明 reasoning 时 `undefined`（调用方保持原样）。
+ */
+export function upstreamEfforts(info: {
+  reasoning?: { efforts: readonly { id: string; name: string }[]; defaultEffort?: string };
+}): readonly { id: string; name: string }[] | undefined {
+  if (info.reasoning === undefined) return undefined;
+  return UPSTREAM_EFFORTS.map((effort) => ({ id: effort.id, name: effort.name }));
 }
 
 /** 展示名：果办目录给的人类可读名优先，其次网关的 `name`，最后退回 id。 */

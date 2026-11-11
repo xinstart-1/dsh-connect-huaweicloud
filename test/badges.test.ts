@@ -12,6 +12,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   GEAR_BY_LEVEL,
+  UPSTREAM_EFFORTS,
+  upstreamEfforts,
   catalogName,
   coefficientInline,
   formatContextWindow,
@@ -143,18 +145,38 @@ test('客户端清单形状不对 → 空数组（调用方退回网关全量，
   assert.deepEqual(parseClientModels({ models: [{ id: 'x' }] }), [], 'models 是模型广场的形状，不是客户端清单');
 });
 
-test('思考档位菜单只留四行：Off / Low / Medium / High', () => {
-  // 回归测试：之前七档全挂上了，菜单列成 Default/Off/Minimal/Low/Medium/High/Xhigh/Max。
-  // pi-ai 的 getSupportedThinkingLevels() 里 minimal/low 无条件显示、只剩 null 能删行，
-  // 所以能压到的极限就是这四行；off 必须显式映射，否则还会多一行 Default。
-  const map = GEAR_BY_LEVEL;
-  assert.equal(map.off, 'off', 'off 不给值是 undefined，菜单会多一行 Default');
-  assert.equal(map.minimal, 'off', 'minimal 删不掉，只能落到关思考');
-  assert.equal(map.low, 'off', 'low 同理');
-  assert.equal(map.medium, 'balanced', '中强度 → 果办均衡档');
-  assert.equal(map.high, 'extreme', '高强度 → 果办极致档');
-  assert.equal(map.xhigh, null, 'xhigh 必须设 null 才能从菜单里去掉');
-  assert.equal(map.max, null, 'max 同理');
+test('思考档位菜单只列上游真有的三档：Off / Medium / High', () => {
+  // 用户要求「完全按照上游来，low 没有就不需要加」。pi-ai 在元数据层面无条件显示
+  // minimal / low（models.js），所以菜单最终由 adapter 的 modelInfo 包装层决定，
+  // 这一层给的就是上游真实的三档。
+  assert.deepEqual(
+    UPSTREAM_EFFORTS.map((effort) => effort.name),
+    ['Off', 'Medium', 'High'],
+    '不能出现 Low / Minimal / Xhigh / Max / Default',
+  );
+  assert.deepEqual(
+    UPSTREAM_EFFORTS.map((effort) => effort.id),
+    ['off', 'balanced', 'extreme'],
+    'id 就是最终发出去的 reasoning_effort',
+  );
+});
+
+test('upstreamEfforts 只替换声明了 reasoning 的模型', () => {
+  const reasoning = upstreamEfforts({ reasoning: { efforts: [{ id: 'minimal', name: 'Minimal' }] } });
+  assert.deepEqual(reasoning?.map((effort) => effort.id), ['off', 'balanced', 'extreme'], 'pi 的七档被换成三档');
+
+  assert.equal(upstreamEfforts({}), undefined, '非推理模型不该被塞进三档菜单');
+});
+
+test('GEAR_BY_LEVEL 只负责元数据层：删掉 xhigh / max，其余档位有个落地值', () => {
+  // 元数据层（pi-ai 读的 thinkingLevelMap）与菜单层（adapter 的 modelInfo 包装）是两件事：
+  // 菜单由 UPSTREAM_EFFORTS 决定，这里只钉住哪些档位必须在元数据层被删掉。
+  assert.equal(GEAR_BY_LEVEL.xhigh, null, 'xhigh 设 null 才能从元数据层去掉');
+  assert.equal(GEAR_BY_LEVEL.max, null, 'max 同理');
+  assert.equal(GEAR_BY_LEVEL.off, 'off', 'off 不给值会让元数据层多一行 Default');
+  // minimal / low 在元数据层删不掉，只能落到关思考；菜单层会把它们整个换掉。
+  assert.equal(GEAR_BY_LEVEL.minimal, 'off');
+  assert.equal(GEAR_BY_LEVEL.low, 'off');
 });
 
 test('parseContextLength 认 K/M 与纯数字，认不出返回 undefined', () => {
