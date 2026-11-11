@@ -141,30 +141,34 @@ export function withCoefficients(models: readonly GatewayModel[], rates: Readonl
 }
 
 /**
- * 只保留果办 studio 清单里也有的模型（按果办自己的顺序排）。
+ * 只保留果办**客户端选择器**里的模型，顺序也照客户端。
  *
- * 网关 `/models` 是 ModelArts 的**原始部署表**，混着 `-test` / `-host` / `-bnt` /
- * `-qianfan` 这类内部变体；果办客户端界面给用户看的是 `/api/maas-studio-models` 那份清单。
- * 用户要求「以果办客户端展示的模型为准」——所以目录取交集：studio 有的才显示，顺序也跟
- * studio 走。studio 没读到（客户端没在跑）时退回网关全量，宁可多显示也不让选择器变空。
+ * 为什么不是套网关的 `/models` 再筛：那是 ModelArts 的原始部署表，混着 `-test` /
+ * `-host` / `-bnt` 这类内部部署，客户端一个都不显示。用户要求「以果办客户端展示的
+ * 模型为准」，所以清单直接取 `GET /api/maas-models` 的 `list`（客户端下拉框的数据源），
+ * 网关目录只用来确认「这个 id 此刻真的能调」和补上下文窗口。
  *
- * 为什么不干脆只读 studio：studio 清单只有 id 与展示名，真正的**可调用性**由网关的
- * `/models` 决定；只读 studio 会把网关已下架的条目也列出来，点了必然报错。
+ * 三种退化：
+ * - 客户端清单没读到（客户端没在跑）→ 退回网关全量，选择器不变空；
+ * - 清单里的 id 网关没有（已下架/无权）→ 跳过，免得点了必然报错；
+ * - 一条都对不上 → 退回网关全量。
  *
- * @param models - 网关目录（已补齐果办能力读数）。
- * @param studio - 果办 studio 目录（键为模型 id）。
- * @returns 交集目录；studio 为空或一个都对不上时原样返回。
+ * @param models - 网关目录（已补齐能力读数），作为可调用性的事实来源。
+ * @param clientModels - 客户端清单（顺序有意义）。
+ * @returns 客户端顺序的目录；退化时返回网关原数组。
  */
-export function withStudioCatalog(
+export function withClientCatalog(
   models: readonly GatewayModel[],
-  studio: ReadonlyMap<string, { displayName?: string; contextWindow?: number; supportsReasoning: boolean }>,
+  clientModels: readonly { readonly id: string; readonly displayName?: string }[],
 ): readonly GatewayModel[] {
-  if (studio.size === 0) return models;
+  if (clientModels.length === 0) return models;
   const byId = new Map(models.map((entry) => [entry.id.trim(), entry]));
   const kept: GatewayModel[] = [];
-  for (const id of studio.keys()) {
-    const model = byId.get(id);
-    if (model !== undefined) kept.push(model);
+  for (const item of clientModels) {
+    const model = byId.get(item.id.trim());
+    if (model === undefined) continue;
+    // 客户端清单的 `displayName` 是它下拉框里印的那句，优先于其它来源。
+    kept.push(item.displayName === undefined ? model : { ...model, displayName: item.displayName });
   }
   return kept.length > 0 ? kept : models;
 }
@@ -317,11 +321,16 @@ export function createRuntime(options: RuntimeOptions): Runtime {
       if (gateway === undefined) continue;
       try {
         const models = await options.listModels(gateway);
-        // 两路控制面读数并行取：倍率（计费）与能力（上下文窗口 / 推理），互不依赖。
-        const [rates, studio] = await Promise.all([options.rates.read(), options.studio.read()]);
+        // 三路控制面读数并行取：倍率（计费）、能力（上下文窗口 / 推理）与客户端清单（显示谁），
+        // 互不依赖。
+        const [rates, studio, clientModels] = await Promise.all([
+          options.rates.read(),
+          options.studio.read(),
+          options.studio.readClientModels(),
+        ]);
         const decorated = withCoefficients(withStudioCapabilities(models, studio), rates);
         // 展示清单以果办客户端为准；档位的落地查找仍走网关全量（decorated）。
-        setCatalog(withModelGears(decorated, withStudioCatalog(decorated, studio)));
+        setCatalog(withModelGears(decorated, withClientCatalog(decorated, clientModels)));
         return undefined;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);

@@ -201,8 +201,8 @@ if (problems.length === 0 && actionRoute !== undefined && statusRoute !== undefi
   if (refreshedIds.slice(0, 4).join(',') !== GEAR_IDS.join(',')) {
     problems.push(`刷新后的目录应以四个档位开头，实际 ${JSON.stringify(refreshedIds)}`);
   }
-  // 档位之后是「网关目录 ∩ 果办 studio 清单」。本机有果办客户端在跑时控制面真的会回，
-// 网关里那些 studio 没有的内部部署会被筛掉；没有客户端时退回网关全量。两种都合法：
+  // 档位之后是「网关目录 ∩ 果办客户端清单」。果办客户端在跑时控制面真的会回，
+// 客户端没列出的内部部署会被筛掉；没有客户端时退回网关全量。两种都合法：
 // 只断言它是 UPSTREAM_MODELS 的非空有序子序列。
   const rest = refreshedIds.slice(4);
   let cursor = 0;

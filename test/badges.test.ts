@@ -18,7 +18,7 @@ import {
   toLlmModelInfos,
   withCatalogDetails,
 } from '../src/llm/adapter.ts';
-import { parseContextLength, parseStudioModels } from '../src/host/studio.ts';
+import { parseClientModels, parseContextLength, parseStudioModels } from '../src/host/studio.ts';
 import { withStudioCapabilities } from '../src/host/runtime.ts';
 import type { GatewayModel } from '../src/protocol/client.ts';
 import type { LlmModelInfo } from '@deepseek-ai/dsh-llm';
@@ -113,6 +113,33 @@ test('果办目录解析：上下文标签、推理标记、展示名', () => {
   assert.equal(parsed.get('kimi-k3')?.supportsReasoning, false);
   assert.equal(parsed.has(''), false);
   assert.equal(parsed.get('no-ctx')?.contextWindow, undefined, '认不出的标签不编造窗口');
+});
+
+test('客户端清单解析：取 list[] 的 model/displayName，跳过 enabled=false，保持顺序', () => {
+  // 这份形状取自真实的 GET /api/maas-models（客户端下拉框的数据源）。
+  const parsed = parseClientModels({
+    success: true,
+    list: [
+      { id: 'model_config:huawei-maas:auto', model: 'auto', displayName: 'Auto', enabled: true },
+      { model: 'glm-5.3', displayName: 'GLM-5.3', enabled: true },
+      { model: 'glm-5.1', displayName: 'GLM-5.1', enabled: false },
+      { model: '', displayName: '坏行', enabled: true },
+      { model: 'kimi-k3', enabled: true },
+      { model: 'glm-5.2', displayName: 'GLM-5.2' },
+    ],
+  });
+  assert.deepEqual(
+    parsed.map((entry) => entry.id),
+    ['auto', 'glm-5.3', 'kimi-k3', 'glm-5.2'],
+    '顺序照接口，关掉的/空 id 的不进来',
+  );
+  assert.equal(parsed[1]?.displayName, 'GLM-5.3');
+  assert.equal(parsed[2]?.displayName, undefined, '没给 displayName 就不编一个');
+});
+
+test('客户端清单形状不对 → 空数组（调用方退回网关全量，不猜）', () => {
+  assert.deepEqual(parseClientModels('nope'), []);
+  assert.deepEqual(parseClientModels({ models: [{ id: 'x' }] }), [], 'models 是模型广场的形状，不是客户端清单');
 });
 
 test('parseContextLength 认 K/M 与纯数字，认不出返回 undefined', () => {

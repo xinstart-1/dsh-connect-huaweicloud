@@ -14,7 +14,7 @@
 export const PROVIDER = 'officeace';
 
 /** 插件版本号（卡片与日志显示）。与 `package.json` 的 `version` 一致，由 gate 校验。 */
-export const VERSION = '0.0.18';
+export const VERSION = '0.0.19';
 
 /** 设置页命名空间。 */
 export const SETTINGS_NS = 'officeace';
@@ -81,9 +81,21 @@ export const LOCAL_CONTROL_PORTS = [3004, 3003] as const;
 export const LOCAL_MODEL_RATES_PATH = '/api/subscription/model-token-rates';
 
 /**
- * 果办自己的模型目录（上下文窗口 / 是否支持深度思考）。
+ * 果办**客户端模型选择器**用的那份清单（Auto / 快速 / 均衡 / 极致 + 具体模型）。
  *
- * 模型网关的 `/models` 只回 id；这两项只有控制面这个接口有。
+ * 客户端自己的下拉框就是读这个接口：`list[]` 每条带 `model` / `displayName` / `enabled`，
+ * 选择器再拿 `model-token-rates` 按模型名把倍率贴上去。用户要求「以果办客户端展示的
+ * 模型为准」，所以这就是我们目录的口径。
+ *
+ * 注意别跟 `/api/maas-studio-models` 搞混：那个是「可订阅模型广场」，条数、成员都不一样。
+ */
+export const CLIENT_MODELS_PATH = '/api/maas-models';
+
+/**
+ * 模型能力读数（上下文窗口 / 是否支持深度思考）。
+ *
+ * `/api/maas-models` 不给这两项，只有模型广场那个接口给；所以两张表都读：
+ * 一张决定**显示谁**（`CLIENT_MODELS_PATH`），一张补**能力读数**（本路径）。
  */
 export const STUDIO_MODELS_PATH = '/api/maas-studio-models';
 

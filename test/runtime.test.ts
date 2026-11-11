@@ -8,7 +8,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { filterEnabledModels, withModelGears, withStudioCatalog } from '../src/host/runtime.ts';
+import { filterEnabledModels, withClientCatalog, withModelGears } from '../src/host/runtime.ts';
 import { MODEL_GEARS } from '../src/constants.ts';
 import type { GatewayModel } from '../src/protocol/client.ts';
 
@@ -99,32 +99,39 @@ test('空目录不加档位：没有可落地的模型，档位只是一句空�
   assert.deepEqual(withModelGears([]), []);
 });
 
-test('目录以果办客户端清单为准：只留清单里也有的，顺序跟果办走', () => {
-  // 用户要求「以果办客户端展示的模型为准」，所以网关里的内部部署（-test / -host）不进选择器。
-  const studio = new Map(['glm-5.3', 'deepseek-v4.1-flash-1017'].map((id) => [id, { supportsReasoning: true }]));
-  const merged = withStudioCatalog(
+test('目录以果办客户端清单为准：只留客户端里的，顺序跟客户端走', () => {
+  // 用户要求「以果办客户端展示的模型为准」：网关里的内部部署（-test / -host）不进选择器。
+  const client = [{ id: 'glm-5.3', displayName: 'GLM-5.3' }, { id: 'deepseek-v4.1-flash-1017' }];
+  const merged = withClientCatalog(
     [model('deepseek-v4.1-flash-1017'), model('kimi-k3-test-1009'), model('glm-5.3')],
-    studio,
+    client,
   );
-  assert.deepEqual(ids(merged), ['glm-5.3', 'deepseek-v4.1-flash-1017'], '果办顺序优先，test 变体不出现');
+  assert.deepEqual(ids(merged), ['glm-5.3', 'deepseek-v4.1-flash-1017'], '客户端顺序优先，test 变体不出现');
+  assert.equal(merged[0]?.displayName, 'GLM-5.3', '客户端 displayName 覆盖其它来源');
 });
 
-test('studio 没读到（客户端没在跑）→ 退回网关全量，不让选择器变空', () => {
+test('客户端清单没读到（客户端没在跑）→ 退回网关全量，不让选择器变空', () => {
   const full = [model('a'), model('b')];
-  assert.equal(withStudioCatalog(full, new Map()), full);
+  assert.equal(withClientCatalog(full, []), full);
 });
 
-test('studio 有内容但与网关一个都对不上 → 原样返回（宁可多显示）', () => {
+test('客户端列了但网关没有（已下架/无权）→ 跳过那条，其余照旧', () => {
+  const full = [model('glm-5.3')];
+  const merged = withClientCatalog(full, [{ id: 'ghost' }, { id: 'glm-5.3' }]);
+  assert.deepEqual(ids(merged), ['glm-5.3']);
+});
+
+test('客户端与网关一个都对不上 → 原样返回（宁可多显示）', () => {
   const full = [model('a')];
-  assert.equal(withStudioCatalog(full, new Map([['ghost', { supportsReasoning: false }]])), full);
+  assert.equal(withClientCatalog(full, [{ id: 'ghost' }]), full);
 });
 
 test('档位的落地查找走网关全量，不受展示清单筛选影响', () => {
-  // auto/快速/均衡 落到 deepseek-v4.1-flash（不在果办清单里），落地照样要成功。
+  // 客户端没列出 deepseek-v4.1-flash，但 auto/快速/均衡 落到它仍要能成功。
   const full = [model('deepseek-v4.1-flash'), model('glm-5.3')];
-  const display = withStudioCatalog(full, new Map([['glm-5.3', { supportsReasoning: true }]]));
+  const display = withClientCatalog(full, [{ id: 'glm-5.3' }]);
   const merged = withModelGears(full, display);
   assert.deepEqual(ids(merged).slice(0, 4), ['auto', 'fast', 'balanced', 'extreme']);
-  assert.deepEqual(ids(merged).slice(4), ['glm-5.3'], '展示清单只有果办列出的那一个');
+  assert.deepEqual(ids(merged).slice(4), ['glm-5.3'], '展示清单只有客户端列出的那一个');
   assert.equal(merged[0]?.contextWindow, 1_000_000, '档位预算取自网关里的具体模型，不是清单');
 });
