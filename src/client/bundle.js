@@ -385,6 +385,18 @@
         return value.toLocaleString();
       }
 
+      /**
+       * 积分读数：只显示整数。
+       *
+       * 果办控制面回的是小数（`3707.578594285714`），印在输入框旁边太长也太吵；
+       * 用户要的就是「还剩三万多分」这个量级。向下取整而不是四舍五入 —— 0.9 分也是
+       * 「不到 1 分」，四舍五入成 1 会让人以为还有一整分可用。
+       */
+      function creditsText(value) {
+        if (value === undefined || value === null || typeof value !== 'number' || !isFinite(value)) return '—';
+        return Math.floor(value).toLocaleString();
+      }
+
       /** 剩余毫秒说成人话；`undefined` 表示没有 STS（只有网关凭据）。 */
       function remainingText(ms) {
         if (typeof ms !== 'number' || !isFinite(ms)) return '—';
@@ -1288,7 +1300,7 @@
         if (credits === undefined) return null;
         return h('div', { className: 'dshc-credits', 'data-officeace-credits': true },
           h('span', { className: 'dshc-credits-btn', title: t('creditsPillTitle') },
-            format(t('creditsPill'), { total: numberText(credits) })
+            format(t('creditsPill'), { total: creditsText(credits) })
           )
         );
       }
