@@ -19,7 +19,7 @@
  */
 
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 /** 从 bundle 源码里抽出 CSS 与两份字典（不再用于渲染，保留给自检与别处取用）。 */
@@ -378,10 +378,14 @@ const TOKENS = {
     --dsw-alias-label-primary:#0f1115;
     --dsw-alias-label-secondary:#61666b;
     --dsw-alias-label-tertiary:#81858c;
+    --dsw-alias-label-dimmed:#e1e5ee;
+    --dsw-alias-interactive-bg-hover:#2631480f;
     --dsw-alias-brand-primary:#0f1115;
     --dsw-alias-switch-thumb:#ffffff;
     --dsw-alias-link:#4176e6;
-    --dsw-alias-state-success-primary:#22c55e;`,
+    --dsw-alias-state-success-primary:#22c55e;
+    --dsw-alias-state-warn-primary:#f59e0b;
+    --dsw-alias-state-error-primary:#ec1313;`,
   dark: `
     --dsw-alias-bg-layer-1:#232324;
     --dsw-alias-bg-layer-2:#2c2c2e;
@@ -393,10 +397,14 @@ const TOKENS = {
     --dsw-alias-label-primary:#f9fafb;
     --dsw-alias-label-secondary:#cfd3d6;
     --dsw-alias-label-tertiary:#adb2b8;
+    --dsw-alias-label-dimmed:#43454a;
+    --dsw-alias-interactive-bg-hover:#ffffff14;
     --dsw-alias-brand-primary:#f9fafb;
     --dsw-alias-switch-thumb:#adb2b8;
     --dsw-alias-link:#7aaaff;
-    --dsw-alias-state-success-primary:#4ed17e;`,
+    --dsw-alias-state-success-primary:#4ed17e;
+    --dsw-alias-state-warn-primary:#f59e0b;
+    --dsw-alias-state-error-primary:#f25a5a;`,
 };
 
 function renderPreviewPage({ css, markup, initialTheme }) {
@@ -409,7 +417,7 @@ function renderPreviewPage({ css, markup, initialTheme }) {
   body{margin:0;background:var(--dsw-alias-bg-layer-1);
     color:var(--dsw-alias-label-primary);
     font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
-  .frame{width:564px;margin:0 auto;padding:20px 0 40px;box-sizing:border-box}
+  .frame{width:700px;max-width:100%;margin:0 auto;padding:20px 0 40px;box-sizing:border-box}
   .bar{display:flex;gap:8px;align-items:center;margin-bottom:14px;font-size:12px;
     color:var(--dsw-alias-label-tertiary)}
   .bar button{font:inherit;font-size:12px;cursor:pointer;border:1px solid var(--dsw-alias-border-l2);
@@ -419,7 +427,7 @@ ${css}
 <body>
 <div class="frame">
   <div class="bar">
-    <span>设置 → 果办 OfficeAce（内容列 564px，与宿主一致）</span>
+    <span>设置 → 果办 OfficeAce（内容列 ~700px，与宿主当前设置页一致）</span>
     <button type="button" onclick="document.documentElement.dataset.theme =
       document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'">切换主题</button>
   </div>
@@ -494,6 +502,14 @@ if (invokedDirectly) {
       markup,
       initialTheme: process.argv.includes('--light') ? 'light' : 'dark',
     });
+    // --html-out=路径：落一份静态页面给无头浏览器截图用（起服务不方便截图时）。
+    const htmlOut = process.argv.find((argument) => argument.startsWith('--html-out='));
+    if (htmlOut !== undefined) {
+      const target = htmlOut.slice('--html-out='.length);
+      await writeFile(resolve(target), html, 'utf8');
+      console.log(`已写出预览页面：${target}（板块 ${requestedTab}）`);
+      process.exit(0);
+    }
     const server = createServer((_request, response) => {
       response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       response.end(html);

@@ -23,23 +23,26 @@
   var LOGIN_POLL_MS = 1500;
 
   /**
-   * 版式：左侧板块导航 + 右侧内容，取的是宿主设置窗口自己的切换视图（用户截图）。
+   * 版式：照 WorkBuddy 插件设置页的样子重排（用户给的那张截图）。
    *
-   * 骨架：
+   * 骨架（自上而下，单栏）：
    *
-   * - 页头占满整行（图标 + 标题 + 一句状态摘要），下方一条 1px 分隔线，不套卡片；
-   * - 分隔线下面是两栏：左边一条竖排板块导航，右边只渲染当前板块；
-   * - 导航是一块 10px 圆角的浅色底，选中项用 `bg-layer-1` 抬起来（明主题即纯白），
-   *   未选中项只有文字；键盘 ← → ↑ ↓ / Home / End 可切换；
-   * - 当前板块 = 一行标题 + 一张卡片；卡片 10px 圆角、1px 描边，底色比页面深一档；
-   * - 卡片内每行「左标签、右控件」两端对齐，行间 1px 分隔线只在卡片内部；
-   * - 布尔项是胶囊开关，列表项的「选哪些」仍是勾选框——两者语义不同，不混用。
+   * - 页头是一块 12px 圆角浅底：28px 图标 + 15/600 标题（版本号做成小胶囊），
+   *   下面 12px 说明一行、状态摘要一行（摘要前面一个小圆点）；
+   * - 页头下面是一条**粘顶**的下划线标签栏：13/600，选中项 2px 品牌色下划线；
+   * - 标签下面是若干「节」：14/600 标题 + 12px 说明（可选）+ 右侧动作（可选），
+   *   标题下面跟一张列表：10px 圆角、1px 描边，行间 1px 分隔；
+   * - 行是 44px 高的「左标签（可带说明）、右控件」，行内按钮用小号；
+   * - 布尔项是胶囊开关，列表项的「选哪些」仍是勾选框——语义不同，不混用；
+   * - 动作结果是一条浅色提示条（失败换红描边），跟着当前板块走。
    *
    * 取色只用别名词汇，不写字面色值。几处容易踩坑的地方记在这里：
    *
    * - 宿主明主题下 `bg-layer-1/2/3` **取值相同（都是纯白）**，拿 `bg-layer-2`
-   *   当卡片底色会得到「白底白卡」，只剩描边。所以卡片与导航底色用
-   *   `bg-multi-select`（明 #f5f6f7 / 暗 #2c2c2e），靠它把选中项衬出来。
+   *   当列表底色会得到「白底白框」，只剩描边；所以胶囊标签、图标底用
+   *   `bg-multi-select`（明 #f5f6f7 / 暗 #2c2c2e）来拉开层次。
+   * - 标签栏是 sticky 的，底色必须实心且与页面同色（`bg-layer-1`），否则列表
+   *   滚下去时从缝隙里透出来；`top:-1px` 是因为它自己还有 1px 下边框。
    * - 开关滑块用 `switch-thumb`：它是壳层唯一为「滑块」准备的颜色，明主题白、
    *   暗主题灰，恰好与 `brand-primary`（明近黑 / 暗近白）的轨道互为正反色。
    * - 「已连接」的那个绿点用 `state-success-primary`，动作失败的提示用
@@ -47,64 +50,82 @@
    */
 
   var CSS = [
-    '.dshc-root{display:flex;flex-direction:column;gap:18px;min-width:0;font-size:13px;line-height:18px;color:var(--dsw-alias-label-primary)}',
+    /* 版式参照 WorkBuddy 的设置页：一页三段 ——
+       · 页头：28px 图标 + 15/600 标题（版本号做成小胶囊）+ 12px 说明 + 状态摘要；
+       · 一条粘顶的下划线标签栏，选中项 2px 品牌色下划线（滚动时贴住顶部）；
+       · 每节「14/600 标题 + 12px 说明」下面跟一张圆角描边列表，行与行之间 1px 分隔，
+         行高 44px，标签在左、控件在右，行内按钮用小号。
+       宽度不写死：宿主设置内容列会变，行内控件一律 flex 右对齐，窄了只会换到下一行。 */
+    '.dshc-root{display:flex;flex-direction:column;gap:14px;min-width:0;font-size:13px;line-height:18px;color:var(--dsw-alias-label-primary)}',
     '.dshc-root *{box-sizing:border-box}',
 
-    /* 页头：图标 + 标题（含版本号）+ 状态摘要，底下一条分隔线。 */
-    '.dshc-head{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:10px;row-gap:2px;align-items:center;padding-bottom:20px;border-bottom:1px solid var(--dsw-alias-border-l1)}',
-    '.dshc-head-icon{grid-row:1;display:flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:9px;background:var(--dsw-alias-bg-multi-select);color:var(--dsw-alias-label-secondary)}',
-    '.dshc-title{margin:0;font-size:17px;line-height:24px;font-weight:600;grid-row:1;min-width:0;display:flex;align-items:center;gap:8px}',
-    '.dshc-version{font-size:11px;line-height:18px;font-weight:400;color:var(--dsw-alias-label-tertiary)}',
-    '.dshc-desc{grid-column:1/-1;margin:6px 0 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
+    /* 页头：图标 + 标题 + 版本号，下面一行说明、一行状态摘要。
+       不套卡片——WorkBuddy 的页头就是纯文字，明主题下套白卡等于白底白卡，只剩虚边。 */
+    '.dshc-head{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:12px;row-gap:2px;align-items:center;padding:0}',
+    '.dshc-head-icon{grid-row:1;display:flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:8px;background:var(--dsw-alias-bg-multi-select);color:var(--dsw-alias-label-secondary)}',
+    '.dshc-title{margin:0;display:flex;align-items:center;gap:8px;min-width:0;font-size:15px;line-height:22px;font-weight:600}',
+    '.dshc-version{padding:0 7px;border-radius:999px;background:var(--dsw-alias-bg-multi-select);color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:17px;font-weight:500}',
+    '.dshc-desc{grid-column:1/-1;margin:1px 0 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
+    '.dshc-status{grid-column:1/-1;display:flex;align-items:center;gap:6px;margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}',
+    '.dshc-dot{display:inline-block;flex:none;width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-label-tertiary)}',
+    '.dshc-dot[data-tone="ok"]{background:var(--dsw-alias-state-success-primary)}',
 
-    /* 单栏：顶部一行横向板块导航，下面当前板块的内容；窗口窄了导航自动折行。 */
-    '.dshc-body{display:flex;flex-direction:column;gap:16px;min-width:0}',
-    /* 导航是「下划线标签页」：文字等分铺满一行，选中项用品牌色下划线，线压在下边框上。 */
-    /* 板块导航：两项紧挨着靠左排（用户要求「模型」紧贴「账号」），不撑满整行。 */
-    '.dshc-nav{display:flex;flex-direction:row;flex-wrap:wrap;justify-content:flex-start;gap:0 20px;padding:0 2px;border-bottom:1px solid var(--dsw-alias-border-l1)}',
-    '.dshc-nav-item{display:flex;align-items:center;height:32px;padding:0 1px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:transparent;font:inherit;font-size:13px;line-height:18px;font-weight:400;color:var(--dsw-alias-label-secondary);text-align:center;cursor:pointer;white-space:nowrap;transition:color .12s ease,border-color .12s ease}',
-    '.dshc-nav-item:hover{color:var(--dsw-alias-label-primary)}',
-    '.dshc-nav-item[aria-selected="true"]{border-bottom-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-primary);font-weight:500}',
-    '.dshc-nav-item:focus-visible{outline:2px solid var(--dsw-alias-link);outline-offset:1px}',
-    '.dshc-pane{min-width:0;display:flex;flex-direction:column;gap:8px}',
-    '.dshc-pane-title{margin:0;font-size:14px;line-height:20px;font-weight:600;color:var(--dsw-alias-label-primary)}',
+    /* 标签栏：粘在滚动容器顶上；底色必须实心，否则列表会从缝隙里透出来。 */
+    '.dshc-tabs{position:sticky;top:-1px;z-index:2;display:flex;gap:4px;margin:2px 0 0;border-bottom:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}',
+    '.dshc-tab{appearance:none;font:inherit;cursor:pointer;border:0;background:transparent;padding:9px 14px;margin-bottom:-1px;border-bottom:2px solid transparent;color:var(--dsw-alias-label-tertiary);font-size:13px;font-weight:600;line-height:20px;white-space:nowrap;transition:color .15s ease,border-color .15s ease}',
+    '.dshc-tab:hover{color:var(--dsw-alias-label-primary)}',
+    '.dshc-tab[aria-selected="true"]{color:var(--dsw-alias-label-primary);border-bottom-color:var(--dsw-alias-brand-primary)}',
+    '.dshc-tab:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
 
-    /* 动作结果：成功用次级文字，失败用状态红。 */
-    '.dshc-notice{margin:0;font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary)}',
-    '.dshc-notice[data-tone="warn"]{color:var(--dsw-alias-state-error-primary)}',
+    '.dshc-panel{display:flex;flex-direction:column;gap:18px;min-width:0}',
 
-    /* 卡片：当前板块的行都装在这一张里。 */
-    '.dshc-card{display:flex;flex-direction:column;min-width:0;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-multi-select);overflow:hidden}',
-    /* 卡片内相邻两行之间画线；线在卡片内部，卡片外不出现。 */
-    '.dshc-card>*+*{border-top:1px solid var(--dsw-alias-border-l1)}',
+    /* 一节：标题行（可带说明与右侧动作）+ 一张列表。 */
+    '.dshc-section{display:flex;flex-direction:column;gap:8px;min-width:0}',
+    '.dshc-section-head{display:flex;flex-direction:column;gap:2px;min-width:0}',
+    '.dshc-section-title-row{display:flex;align-items:center;gap:8px;min-width:0}',
+    '.dshc-section-title{margin:0;min-width:0;font-size:14px;line-height:20px;font-weight:600;color:var(--dsw-alias-label-primary)}',
+    '.dshc-section-hint{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
+    '.dshc-section-aside{display:flex;align-items:center;gap:6px;margin-left:auto;flex:none}',
+    '.dshc-section-count{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;white-space:nowrap}',
+    '.dshc-list{display:flex;flex-direction:column;min-width:0;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-1);overflow:hidden}',
+    '.dshc-list>*+*{border-top:1px solid var(--dsw-alias-border-l2)}',
+    /* 列表里直接放的说明行（空态说明、警告）没有行的内边距，这里补上。 */
+    '.dshc-list>.dshc-row-hint,.dshc-list>.dshc-warn{padding:10px 12px}',
 
-    /* 账号页里的分组：只加一行小标题，行与行之间的线由下面的规则补。 */
-    '.dshc-group{display:flex;flex-direction:column;min-width:0}',
-    '.dshc-group-title{padding:10px 14px 0;font-size:11px;line-height:17px;font-weight:500;color:var(--dsw-alias-label-tertiary)}',
-    '.dshc-group .dshc-row+.dshc-row{border-top:1px solid var(--dsw-alias-border-l1)}',
-
-    /* 模型目录：两列卡片，右上角勾选框决定它出不出现于 DSH 的选择器。 */
-    '.dshc-card[data-layout="grid"]{padding:8px}',
-    '.dshc-models{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}',
-    '.dshc-model{position:relative;display:flex;flex-direction:column;gap:2px;min-width:0;padding:9px 11px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);font:inherit;text-align:left;cursor:pointer;transition:border-color .12s ease,background .12s ease}',
-    '.dshc-model:hover:not(:disabled){border-color:var(--dsw-alias-brand-primary)}',
-    '.dshc-model:disabled{opacity:.55;cursor:default}',
-    '.dshc-model[data-enabled="false"] .dshc-model-name{color:var(--dsw-alias-label-tertiary);font-weight:400}',
-    '.dshc-model:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
-    '.dshc-model-name{padding-right:20px;font-size:13px;line-height:18px;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-    '.dshc-model-check{position:absolute;top:8px;right:8px;display:flex;align-items:center;justify-content:center;width:15px;height:15px;border:1px solid var(--dsw-alias-border-l3);border-radius:4px;color:var(--dsw-alias-bg-layer-1)}',
-    '.dshc-model-check[data-checked="true"]{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-brand-primary)}',
-
-    /* 卡片里的行：左标签（可带说明）/ 右控件。 */
-    '.dshc-row{display:flex;align-items:center;gap:10px;min-width:0;padding:12px 14px;min-height:48px}',
+    /* 一行：左标签（可带说明），右控件。 */
+    '.dshc-row{display:flex;align-items:center;gap:10px;min-width:0;padding:10px 12px;min-height:44px}',
     '.dshc-row-copy{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 auto}',
     '.dshc-row-label{font-size:13px;line-height:18px;font-weight:500;color:var(--dsw-alias-label-primary)}',
     '.dshc-row-hint{margin:0;font-size:12px;line-height:17px;color:var(--dsw-alias-label-tertiary)}',
     '.dshc-row-aside{display:flex;flex:none;align-items:center;gap:8px}',
 
-    /* 状态点：绿点表示「连着」，灰点表示「没读到」。 */
-    '.dshc-dot{display:inline-block;flex:none;width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-label-tertiary)}',
-    '.dshc-dot[data-tone="ok"]{background:var(--dsw-alias-state-success-primary)}',
+    /* 空态：一句说明 + 可选动作。 */
+    '.dshc-empty{display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:14px 12px}',
+    '.dshc-empty-text{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}',
+
+    /* 动作结果：一条浅色提示条；失败换成红色描边。 */
+    '.dshc-banner{display:flex;align-items:center;gap:8px;margin:0;padding:8px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-1);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}',
+    '.dshc-banner[data-tone="warn"]{border-color:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary)}',
+
+    /* 账号行：勾选框 / 名称 + 来源状态 / 额度 + 操作。 */
+    '.dshc-acct-head{display:flex;align-items:baseline;gap:8px;min-width:0}',
+    '.dshc-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:18px;font-weight:500;color:var(--dsw-alias-label-primary)}',
+    '.dshc-quota{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;white-space:nowrap}',
+    '.dshc-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
+
+    /* 模型行：勾选框在左，名字 + 上游 id 在中间，启用状态在右。 */
+    '.dshc-model{display:flex;align-items:center;gap:10px;padding:9px 12px;min-width:0;cursor:pointer}',
+    '.dshc-model[data-enabled="false"]{opacity:.62}',
+    '.dshc-model-copy{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1 1 auto}',
+    '.dshc-model-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:18px;font-weight:500;color:var(--dsw-alias-label-primary)}',
+    '.dshc-model[data-enabled="false"] .dshc-model-name{font-weight:400;color:var(--dsw-alias-label-secondary)}',
+    '.dshc-model-id{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
+    '.dshc-model-state{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
+
+    /* 勾选框：原生控件，只统一尺寸与主色。 */
+    '.dshc-check{flex:none;width:15px;height:15px;margin:0;accent-color:var(--dsw-alias-brand-primary);cursor:pointer}',
+    '.dshc-check:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
+    '.dshc-check:disabled{cursor:default}',
 
     /* 胶囊开关。 */
     '.dshc-switch{position:relative;flex:none;width:36px;height:20px;padding:0;border:0;border-radius:999px;background:var(--dsw-alias-border-l3);cursor:pointer;transition:background .16s ease}',
@@ -114,29 +135,25 @@
     '.dshc-switch:disabled{opacity:.4;cursor:default}',
     '.dshc-switch:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
 
-    /* 列表行（账号）：勾选框在左，名称与额度一行、状态一行，操作在右。 */
-    '.dshc-check{flex:none;width:15px;height:15px;margin:0;accent-color:var(--dsw-alias-brand-primary);cursor:pointer}',
-    '.dshc-check:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
-    '.dshc-acct-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-width:0}',
-    '.dshc-name{flex:1 1 auto;min-width:0;font-size:13px;line-height:18px;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-    /* 额度贴着名称右端，用小号等宽数字；它不是按钮，所以不抢操作的视觉位置。 */
-    '.dshc-quota{flex:none;font-size:11px;line-height:17px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;white-space:nowrap}',
-    '.dshc-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:11px;line-height:17px;color:var(--dsw-alias-label-tertiary);min-width:0}',
+    /* 按钮沿用 WorkBuddy 的 .dsm-btn 尺寸；行内控件用 sm 小号，不撑高行。 */
+    '.dshc-btn{appearance:none;font:inherit;cursor:pointer;white-space:nowrap;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary);padding:4px 12px;font-size:13px;line-height:20px;font-weight:500;transition:color .15s ease,border-color .15s ease,background .15s ease}',
+    '.dshc-btn:hover:not(:disabled){color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-label-dimmed);background:var(--dsw-alias-interactive-bg-hover)}',
+    '.dshc-btn:disabled{opacity:.45;cursor:default}',
+    '.dshc-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
+    '.dshc-btn[data-size="sm"]{padding:2px 10px;font-size:12px;line-height:18px}',
+    '.dshc-btn[data-tone="danger"]{border-color:transparent;font-weight:400;color:var(--dsw-alias-label-tertiary)}',
+    '.dshc-btn[data-tone="danger"]:hover:not(:disabled){color:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary);background:transparent}',
+    '.dshc-select{flex:none;max-width:16em;font:inherit;font-size:12px;line-height:16px;padding:5px 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary);cursor:pointer}',
+    '.dshc-select:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
 
-    /* 提示与链接。 */
+    /* 标签：列表里的短状态，做成小胶囊。 */
+    '.dshc-badge{display:inline-flex;align-items:center;padding:0 7px;border-radius:999px;background:var(--dsw-alias-bg-multi-select);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:16px;white-space:nowrap}',
+    '.dshc-badge[data-tone="ok"]{color:var(--dsw-alias-state-success-primary)}',
+    '.dshc-badge[data-tone="warn"]{color:var(--dsw-alias-state-warn-primary)}',
+
+    /* 说明与链接（登录链接、旧宿主提示）。 */
     '.dshc-warn{margin:0;font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary)}',
-    '.dshc-link{color:var(--dsw-alias-link);word-break:break-all;font-size:12px}',
-
-    /* 控件：尺寸沿用 WorkBuddy 的按钮，但收紧到卡片行内的高度。 */
-    '.dshc-btn{appearance:none;font:inherit;font-size:12px;line-height:18px;min-height:28px;cursor:pointer;border:1px solid var(--dsw-alias-border-l2);border-radius:7px;background:transparent;color:var(--dsw-alias-label-secondary);font-weight:500;padding:4px 10px;white-space:nowrap}',
-    '.dshc-btn:hover:not(:disabled){background:var(--dsw-alias-bg-layer-1)}',
-    '.dshc-btn:disabled{opacity:.4;cursor:default}',
-    '.dshc-btn[data-tone="danger"]{border-color:transparent;font-weight:400;padding:4px 6px}',
-    '.dshc-select{flex:none;font:inherit;font-size:12px;line-height:16px;padding:4px 8px;border-radius:7px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);cursor:pointer;max-width:15em}',
-    '.dshc-btn:focus-visible,.dshc-select:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
-    '.dshc-badge{display:inline-block;font-size:11px;line-height:17px;padding:0 6px;border-radius:5px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);white-space:nowrap}',
-    '.dshc-badge[data-tone="ok"]{color:var(--dsw-alias-label-primary)}',
-    '.dshc-badge[data-tone="warn"]{border:1px solid var(--dsw-alias-border-l2)}'
+    '.dshc-link{color:var(--dsw-alias-link);word-break:break-all;font-size:12px}'
   ].join('');
 
 
@@ -145,6 +162,9 @@
     title: '果办 OfficeAce',
     desc: '有客户端就自动读它的登录态；没有就在浏览器里登录一次。多个账号进一张池，可勾选、可切换、失败自动换号。',
     statusLine: '共 {count} 个账号 · 目录 {models} 个模型',
+    accountsCount: '已选 {selected} / {total} 个账号进池',
+    selectAll: '全选',
+    selectNoneAction: '全不选',
 
     sectionDesktop: '本机客户端',
     desktopLabel: '客户端状态',
@@ -207,6 +227,8 @@
     groupModels: '模型',
     modelsLabel: '可用模型',
     modelsHint: '勾选要出现在 DSH 模型选择器里的模型（已勾选 {checked} / {total}），至少保留一个。',
+    modelStateOn: '已启用',
+    modelStateOff: '已停用',
     modelsEmpty: '目录还是空的：模型只从果办上游 /models 取，先确认「账号」里有可用账号，再回「账号」板块点「重新读取状态」。',
     hostStale: 'DSH 里还跑着旧版宿主（v{version}），页面已是新版：勾选这类新动作会被它拒绝。完全退出 DSH（含托盘图标）再启动一次即可。',
 
@@ -228,6 +250,9 @@
     title: 'OfficeAce (果办)',
     desc: 'Uses the local desktop client when it is signed in; otherwise sign in once in the browser. Multiple accounts share one pool: selectable, switchable, automatic failover.',
     statusLine: '{count} account(s) · {models} model(s) in catalog',
+    accountsCount: '{selected} / {total} account(s) in the pool',
+    selectAll: 'Select all',
+    selectNoneAction: 'Select none',
 
     sectionDesktop: 'Local client',
     desktopLabel: 'Client status',
@@ -290,6 +315,8 @@
     groupModels: 'Models',
     modelsLabel: 'Available models',
     modelsHint: 'Checked models appear in the DSH model picker ({checked}/{total} checked); keep at least one.',
+    modelStateOn: 'Enabled',
+    modelStateOff: 'Disabled',
     modelsEmpty: 'The catalog is still empty: models come only from the upstream /models call. Check that Accounts has a usable account, then press Reload status on the Accounts tab.',
     hostStale: 'DSH is still running an old host (v{version}) while the page is new, so new actions like checking models get rejected. Quit DSH completely (tray included) and start it again.',
 
@@ -517,11 +544,25 @@
         );
       }
 
-      /** 一组行：一条小标题 + 若干 `Row`/`NoteRow`；组内相邻行之间画线。 */
-      function Group(props) {
-        return h('div', { className: 'dshc-group' },
-          h('div', { className: 'dshc-group-title' }, props.label),
-          props.children
+      /** 一节：标题（14/600）+ 可选说明 + 可选右侧动作，下面跟一张列表。
+       *
+       *  说明与动作放在标题行里，和列表本身分开：列表只装「可操作的条目」，
+       *  这样行与行之间的分隔线才只出现在条目之间。
+       */
+      function Section(props) {
+        return h('section', { className: 'dshc-section' },
+          h('div', { className: 'dshc-section-head' },
+            h('div', { className: 'dshc-section-title-row' },
+              h('h3', { className: 'dshc-section-title' }, props.label),
+              props.aside !== undefined && props.aside !== null
+                ? h('div', { className: 'dshc-section-aside' }, props.aside)
+                : null
+            ),
+            props.hint !== undefined && props.hint !== null
+              ? h('p', { className: 'dshc-section-hint' }, props.hint)
+              : null
+          ),
+          h('div', { className: 'dshc-list' }, props.children)
         );
       }
 
@@ -569,7 +610,7 @@
 
       /** 一条账号。
        *
-       *  一行装下「勾选框 / 名称+来源状态 / 额度+操作」：宿主内容列固定约 564px，
+       *  一行装下「勾选框 / 名称+来源状态 / 额度+操作」：宿主内容列约 700px，
        *  六列表格会塌成纵向堆叠，所以用这一行的三段式，而不是表格。
        */
       function AccountRow(props) {
@@ -677,17 +718,23 @@
         return h(React.Fragment, null, rows);
       }
 
-      /** 页头：图标 + 标题（含版本号）+ 一句简介；下方分隔线由 CSS 画。 */
+      /** 页头：28px 图标 + 标题（版本号做成小胶囊）+ 说明 + 状态摘要。 */
       function PageHead(props) {
         var t = props.t;
-        return h('div', { className: 'dshc-head' },
+        return h('header', { className: 'dshc-head' },
           h('span', { className: 'dshc-head-icon' }, h(SectionIcon, { size: 18 })),
           h('h2', { className: 'dshc-title' },
             t('title'),
             props.version !== undefined ? h('span', { className: 'dshc-version' }, 'v' + props.version) : null
           ),
-          h('p', { className: 'dshc-desc' },
-            props.desc !== undefined && props.desc !== null ? props.desc : t('desc')
+          h('p', { className: 'dshc-desc' }, props.desc !== undefined && props.desc !== null ? props.desc : t('desc')),
+          h('p', { className: 'dshc-status' },
+            h('span', {
+              className: 'dshc-dot',
+              'data-tone': props.ok === true ? 'ok' : 'idle',
+              'aria-hidden': 'true'
+            }),
+            h('span', null, props.statusLine)
           )
         );
       }
@@ -776,6 +823,13 @@
           void run('members', { accountIds: next });
         }
 
+        /** 全选 / 全不选：一次把整份成员表发过去，别逐条发几十个请求。 */
+        function setMembers(checked) {
+          void run('members', {
+            accountIds: checked ? accounts.map(function (account) { return account.id; }) : []
+          });
+        }
+
         function removeAccount(id) {
           if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
             if (!window.confirm(t('removeConfirm'))) return;
@@ -805,6 +859,9 @@
 
         var poolEmpty = poolEnabled && accounts.length > 0 && accounts.every(function (a) { return a.inPool !== true; });
 
+        var selectedCount = 0;
+        accounts.forEach(function (account) { if (account.inPool === true) selectedCount += 1; });
+
         /* 板块：导航项与右侧内容同源，避免两处各写一份标签。 */
         var tabs = [
           { id: 'accounts', label: t('groupAccounts') },
@@ -814,7 +871,6 @@
         tabs.forEach(function (tab, index) {
           if (tab.id === activeTab) activeTabIndex = index;
         });
-        var activeLabel = tabs[activeTabIndex].label;
 
         /** 板块导航的键盘操作：↑↓/←→ 切换，Home/End 到首尾，焦点跟着走。 */
         function onNavKeyDown(event) {
@@ -840,7 +896,7 @@
         /* 动作结果跟着「刚点按钮的那个板块」走，所以提示放在内容栏里而不是页顶。 */
         var paneNotice = notice !== undefined
           ? h('p', {
-              className: 'dshc-notice',
+              className: 'dshc-banner',
               'data-tone': notice.ok === true ? 'ok' : 'warn',
               'aria-live': 'polite'
             }, notice.text)
@@ -854,78 +910,68 @@
         var hostFeatures = view !== undefined && Array.isArray(view.features) ? view.features : [];
         var hostStale = view !== undefined && hostFeatures.indexOf('toggle-model') === -1;
         var staleRow = hostStale
-          ? h(NoteRow, {
+          ? h('p', {
               key: 'stale',
-              tone: 'warn',
-              text: format(t('hostStale'), { version: view.version === undefined ? '—' : view.version })
-            })
+              className: 'dshc-banner',
+              'data-tone': 'warn'
+            }, format(t('hostStale'), { version: view.version === undefined ? '—' : view.version }))
           : null;
 
         var paneRows;
         if (activeTab === 'models') {
-          /* 模型页：勾选表。勾上的才发给 DSH，选择器里就只出现这些。 */
+          /* 模型页：一张勾选表。勾上的才发给 DSH，选择器里就只出现这些。 */
           var checkedCount = 0;
           models.forEach(function (model) { if (model.enabled !== false) checkedCount += 1; });
-          paneRows = [
-            h(NoteRow, {
-              key: 'hint',
-              text: format(t('modelsHint'), { checked: checkedCount, total: models.length })
-            })
-          ];
-          if (models.length === 0) {
-            paneRows.push(h(NoteRow, { key: 'empty', text: t('modelsEmpty') }));
-          } else {
-            paneRows.push(h('div', {
-              key: 'grid',
-              className: 'dshc-card',
-              'data-layout': 'grid',
-              role: 'group',
-              'aria-label': t('modelsLabel')
+          var modelRows = models.map(function (model) {
+            var enabled = model.enabled !== false;
+            var name = typeof model.name === 'string' && model.name !== '' ? model.name : model.id;
+            return h('label', {
+              key: model.id,
+              className: 'dshc-model',
+              'data-enabled': enabled ? 'true' : 'false',
+              title: model.id
             },
-              h('div', { className: 'dshc-models' },
-                models.map(function (model) {
-                  var enabled = model.enabled !== false;
-                  var name = typeof model.name === 'string' && model.name !== '' ? model.name : model.id;
-                  return h('button', {
-                    key: model.id,
-                    type: 'button',
-                    role: 'checkbox',
-                    className: 'dshc-model',
-                    'data-enabled': enabled ? 'true' : 'false',
-                    'aria-checked': enabled ? 'true' : 'false',
-                    title: model.id,
-                    disabled: busy || hostStale,
-                    onClick: function () {
-                      void run('toggle-model', { modelId: model.id, enabled: !enabled });
-                    }
-                  },
-                    h('span', { className: 'dshc-model-name' }, name),
-                    h('span', {
-                      className: 'dshc-model-check',
-                      'data-checked': enabled ? 'true' : 'false',
-                      'aria-hidden': 'true'
-                    },
-                      enabled
-                        ? h('svg', { width: 10, height: 10, viewBox: '0 0 16 16', fill: 'none' },
-                            h('path', {
-                              d: 'M3.2 8.5l3.1 3.1 6.5-7',
-                              stroke: 'currentColor',
-                              strokeWidth: 1.8,
-                              strokeLinecap: 'round',
-                              strokeLinejoin: 'round'
-                            })
-                          )
-                        : null
-                    )
-                  );
-                })
+              h('input', {
+                type: 'checkbox',
+                className: 'dshc-check',
+                checked: enabled,
+                disabled: busy || hostStale,
+                'aria-label': name,
+                onChange: function () {
+                  void run('toggle-model', { modelId: model.id, enabled: !enabled });
+                }
+              }),
+              h('span', { className: 'dshc-model-copy' },
+                h('span', { className: 'dshc-model-name' }, name),
+                h('span', { className: 'dshc-model-id' }, model.id)
+              ),
+              h('span', { className: 'dshc-model-state' }, enabled ? t('modelStateOn') : t('modelStateOff'))
+            );
+          });
+          var modelList = models.length === 0
+            ? h('div', { className: 'dshc-empty' },
+                h('p', { className: 'dshc-empty-text' }, t('modelsEmpty')),
+                h('button', {
+                  type: 'button',
+                  className: 'dshc-btn',
+                  'data-size': 'sm',
+                  disabled: busy,
+                  onClick: function () { void run('refresh', {}); }
+                }, t('refresh'))
               )
-            ));
-          }
+            : modelRows;
+          paneRows = [
+            h(Section, {
+              key: 'models',
+              label: t('modelsLabel'),
+              hint: format(t('modelsHint'), { checked: checkedCount, total: models.length })
+            }, modelList)
+          ];
         } else {
-          /* 账号页：客户端 / 登录 / 账号 / 池 / 其它五组收进同一张卡，组标题当分隔。 */
+          /* 账号页：五节 —— 本机客户端 / 登录 / 账号 / 账号池 / 其它。
+             每节自带列表，节与节之间只隔 18px；不再用「小标题 + 同一张卡」那种糊在一起的写法。 */
           var accountGroups = [];
-          accountGroups.push(h(Group, { key: 'desktop', label: t('sectionDesktop') },
+          accountGroups.push(h(Section, { key: 'desktop', label: t('sectionDesktop') },
             h(Row, {
               key: 'status',
               label: t('desktopLabel'),
@@ -945,7 +991,7 @@
             reasonHint !== undefined ? h(NoteRow, { key: 'reason', tone: 'warn', text: reasonHint }) : null
           ));
 
-          accountGroups.push(h(Group, { key: 'login', label: t('sectionLogin') },
+          accountGroups.push(h(Section, { key: 'login', label: t('sectionLogin') },
             h(Row, {
               key: 'login',
               label: t('loginLabel'),
@@ -966,10 +1012,44 @@
             })
           ));
 
-          accountGroups.push(h(Group, { key: 'accounts', label: t('accountsLabel') },
-            h(NoteRow, { key: 'hint', text: t('accountsHint') }),
+          accountGroups.push(h(Section, {
+            key: 'accounts',
+            label: t('accountsLabel'),
+            hint: t('accountsHint'),
+            aside: accounts.length === 0
+              ? null
+              : h(React.Fragment, null,
+                  h('span', { className: 'dshc-section-count' }, format(t('accountsCount'), {
+                    selected: selectedCount,
+                    total: accounts.length
+                  })),
+                  h('button', {
+                    type: 'button',
+                    className: 'dshc-btn',
+                    'data-size': 'sm',
+                    disabled: busy,
+                    onClick: function () { setMembers(true); }
+                  }, t('selectAll')),
+                  h('button', {
+                    type: 'button',
+                    className: 'dshc-btn',
+                    'data-size': 'sm',
+                    disabled: busy,
+                    onClick: function () { setMembers(false); }
+                  }, t('selectNoneAction'))
+                )
+          },
             accounts.length === 0
-              ? h(NoteRow, { key: 'empty', text: t('empty') })
+              ? h('div', { key: 'empty', className: 'dshc-empty' },
+                  h('p', { className: 'dshc-empty-text' }, t('empty')),
+                  h('button', {
+                    type: 'button',
+                    className: 'dshc-btn',
+                    'data-size': 'sm',
+                    disabled: busy,
+                    onClick: function () { void run('sync-desktop', {}); }
+                  }, t('syncBtn'))
+                )
               : accounts.map(function (account) {
                   return h(AccountRow, {
                     key: account.id,
@@ -983,7 +1063,7 @@
                 })
           ));
 
-          accountGroups.push(h(Group, { key: 'pool', label: t('sectionPool') },
+          accountGroups.push(h(Section, { key: 'pool', label: t('sectionPool') },
             h(SwitchRow, {
               key: 'switch',
               label: t('poolLabel'),
@@ -1025,7 +1105,7 @@
             poolEmpty ? h(NoteRow, { key: 'empty', tone: 'warn', text: t('poolEmptyMembers') }) : null
           ));
 
-          accountGroups.push(h(Group, { key: 'other', label: t('sectionOther') },
+          accountGroups.push(h(Section, { key: 'other', label: t('sectionOther') },
             h(Row, {
               key: 'refresh',
               label: t('refreshLabel'),
@@ -1048,47 +1128,46 @@
           h(PageHead, {
             t: t,
             version: view !== undefined ? view.version : undefined,
-            desc: format(t('statusLine'), {
+            statusLine: format(t('statusLine'), {
               count: accounts.length,
               models: models.length
-            })
+            }),
+            ok: accounts.some(function (account) { return account.usable === true; })
           }),
 
-          h('div', { className: 'dshc-body' },
-            h('div', {
-              className: 'dshc-nav',
-              role: 'tablist',
-              'aria-orientation': 'horizontal',
-              onKeyDown: onNavKeyDown
-            },
-              tabs.map(function (tab, index) {
-                var selected = index === activeTabIndex;
-                return h('button', {
-                  key: tab.id,
-                  type: 'button',
-                  role: 'tab',
-                  id: 'dshc-tab-' + tab.id,
-                  className: 'dshc-nav-item',
-                  'aria-selected': selected ? 'true' : 'false',
-                  'aria-controls': 'dshc-pane',
-                  tabIndex: selected ? 0 : -1,
-                  onClick: function () {
-                    setNotice(undefined);
-                    setActiveTab(tab.id);
-                  }
-                }, tab.label);
-              })
-            ),
-            h('div', {
-              className: 'dshc-pane',
-              role: 'tabpanel',
-              id: 'dshc-pane',
-              'aria-labelledby': 'dshc-tab-' + activeTab
-            },
-              h('h3', { className: 'dshc-pane-title' }, activeLabel),
-              paneNotice,
-              h('div', { className: 'dshc-card' }, paneRows)
-            )
+          h('div', {
+            className: 'dshc-tabs',
+            role: 'tablist',
+            'aria-orientation': 'horizontal',
+            onKeyDown: onNavKeyDown
+          },
+            tabs.map(function (tab, index) {
+              var selected = index === activeTabIndex;
+              return h('button', {
+                key: tab.id,
+                type: 'button',
+                role: 'tab',
+                id: 'dshc-tab-' + tab.id,
+                className: 'dshc-tab',
+                'aria-selected': selected ? 'true' : 'false',
+                'aria-controls': 'dshc-pane',
+                tabIndex: selected ? 0 : -1,
+                onClick: function () {
+                  setNotice(undefined);
+                  setActiveTab(tab.id);
+                }
+              }, tab.label);
+            })
+          ),
+          h('div', {
+            className: 'dshc-panel',
+            role: 'tabpanel',
+            id: 'dshc-pane',
+            'aria-labelledby': 'dshc-tab-' + activeTab
+          },
+            paneNotice,
+            staleRow,
+            paneRows
           )
         );
       }
