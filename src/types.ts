@@ -183,6 +183,8 @@ export interface ModelView {
   readonly contextWindow: number;
   readonly maxTokens: number;
   readonly supportsImages: boolean;
+  /** 用户是否勾选了它：只有勾上的才会出现在 DSH 的模型选择器里。 */
+  readonly enabled: boolean;
 }
 
 /** 宿主返回给浏览器半侧的状态快照。 */
@@ -200,10 +202,8 @@ export interface StatusSnapshot {
   readonly desktopDetected: boolean;
   /** 桌面端探测不到时的人话原因。 */
   readonly desktopReason?: string;
-  /** 目录里的模型，已按默认模型排到最前。空目录也至少有兜底表。 */
+  /** 目录里的全部模型（勾选状态见每条的 `enabled`）；空目录也至少有兜底表。 */
   readonly models: readonly ModelView[];
-  /** 用户选定的默认模型 id；没选过时缺省，界面把目录第一条当默认。 */
-  readonly defaultModel?: string;
 }
 
 /** 动作入口的白名单联合；路由层据此拒绝任意调用。 */
@@ -217,7 +217,7 @@ export type HostAction =
   | 'remove-account'
   | 'members'
   | 'settings'
-  | 'default-model'
+  | 'toggle-model'
   | 'test-account';
 
 /** 动作的统一返回形状。 */

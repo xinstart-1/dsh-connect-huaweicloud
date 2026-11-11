@@ -51,12 +51,14 @@ export interface PluginState {
   /** 卡片是否显示额度读数。 */
   showQuota: boolean;
   /**
-   * 默认模型 id。
+   * 用户主动取消勾选的模型 id。
    *
-   * 只影响目录顺序：插件把它排到目录最前，DSH 的模型选择器因此默认落在它上面。
-   * 上游目录里查不到这个 id 时按原顺序，不报错，也不清掉记录——上游目录会变。
+   * 界面上的「模型」是一张勾选表：勾上的才出现在 DSH 的模型选择器里。存**取消名单**
+   * 而不是启用名单，是为了让上游后来新增的模型默认可见——启用名单会把新模型静默
+   * 挡在门外。上游目录里查不到这些 id 时忽略，不报错也不清记录（上游目录会变）。
+   * 单条都勾上等于缺省（全部可见）。
    */
-  defaultModel?: string;
+  disabledModels?: string[];
 }
 
 /** 缺省状态。 */
@@ -82,13 +84,15 @@ function normalize(raw: unknown): PluginState {
     : [];
   const poll = record['pollIntervalMs'];
   const selectedId = record['selectedId'];
-  const defaultModel = record['defaultModel'];
+  const disabledModels = Array.isArray(record['disabledModels'])
+    ? record['disabledModels'].filter((id): id is string => typeof id === 'string' && id !== '')
+    : [];
   return {
     schemaVersion: 1,
     accountPoolEnabled: record['accountPoolEnabled'] === true,
     enabledAccounts: [...new Set(members)],
     ...(typeof selectedId === 'string' && selectedId !== '' ? { selectedId } : {}),
-    ...(typeof defaultModel === 'string' && defaultModel !== '' ? { defaultModel } : {}),
+    ...(disabledModels.length > 0 ? { disabledModels: [...new Set(disabledModels)] } : {}),
     pollIntervalMs:
       typeof poll === 'number' && POLL_INTERVAL_CHOICES.includes(poll) ? poll : DEFAULT_STATE.pollIntervalMs,
     showQuota: record['showQuota'] !== false,

@@ -77,17 +77,24 @@
     /* 卡片内相邻两行之间画线；线在卡片内部，卡片外不出现。 */
     '.dshc-card>*+*{border-top:1px solid var(--dsw-alias-border-l1)}',
 
-    /* 模型目录：两列卡片，选中项用品牌色描边 + 右上角勾。 */
+    /* 账号页里的分组：只加一行小标题，行与行之间的线由下面的规则补。 */
+    '.dshc-group{display:flex;flex-direction:column;min-width:0}',
+    '.dshc-group-title{padding:10px 14px 0;font-size:11px;line-height:17px;font-weight:500;color:var(--dsw-alias-label-tertiary)}',
+    '.dshc-group .dshc-row+.dshc-row{border-top:1px solid var(--dsw-alias-border-l1)}',
+
+    /* 模型目录：两列卡片，右上角勾选框决定它出不出现于 DSH 的选择器。 */
     '.dshc-card[data-layout="grid"]{padding:8px}',
     '.dshc-models{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}',
     '.dshc-model{position:relative;display:flex;flex-direction:column;gap:2px;min-width:0;padding:9px 11px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);font:inherit;text-align:left;cursor:pointer;transition:border-color .12s ease,background .12s ease}',
     '.dshc-model:hover:not(:disabled){border-color:var(--dsw-alias-brand-primary)}',
     '.dshc-model:disabled{opacity:.55;cursor:default}',
-    '.dshc-model[aria-checked="true"]{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-multi-select)}',
+    '.dshc-model[data-enabled="false"] .dshc-model-name{color:var(--dsw-alias-label-tertiary);font-weight:400}',
+    '.dshc-model[data-enabled="false"] .dshc-model-meta{color:var(--dsw-alias-label-tertiary)}',
     '.dshc-model:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
-    '.dshc-model-name{padding-right:16px;font-size:13px;line-height:18px;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.dshc-model-name{padding-right:20px;font-size:13px;line-height:18px;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
     '.dshc-model-meta{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}',
-    '.dshc-model-check{position:absolute;top:9px;right:9px;width:13px;height:13px;color:var(--dsw-alias-brand-primary)}',
+    '.dshc-model-check{position:absolute;top:8px;right:8px;display:flex;align-items:center;justify-content:center;width:15px;height:15px;border:1px solid var(--dsw-alias-border-l3);border-radius:4px;color:var(--dsw-alias-bg-layer-1)}',
+    '.dshc-model-check[data-checked="true"]{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-brand-primary)}',
 
     /* 卡片里的行：左标签（可带说明）/ 右控件。 */
     '.dshc-row{display:flex;align-items:center;gap:10px;min-width:0;padding:12px 14px;min-height:48px}',
@@ -140,7 +147,7 @@
     desc: '有客户端就自动读它的登录态；没有就在浏览器里登录一次。多个账号进一张池，可勾选、可切换、失败自动换号。',
     statusLine: '共 {count} 个账号 · 目录 {models} 个模型',
 
-    groupDesktop: '本机客户端',
+    sectionDesktop: '本机客户端',
     desktopLabel: '客户端状态',
     desktopDetected: '已检测到并读到登录态',
     desktopMissing: '未检测到',
@@ -151,7 +158,7 @@
     syncHint: '只读，不改客户端里的任何登录状态。',
     syncBtn: '同步本机客户端',
 
-    groupLogin: '登录',
+    sectionLogin: '登录',
     loginLabel: '浏览器登录',
     loginHint: '打开华为云授权页，登录完成后自动记录这个账号。不装客户端也能用。',
     loginAdd: '登录添加账号',
@@ -187,8 +194,7 @@
     removeConfirm: '删除这条账号记录？果办客户端里的登录不会受影响。',
     empty: '还没有账号。装过果办客户端就点「同步本机客户端」；没装就点「登录添加账号」。',
 
-    groupPool: '账号池',
-    poolToggle: '启用账号池',
+    sectionPool: '账号池',
     poolLabel: '启用账号池（失败自动换号）',
     poolHintOff: '关着时只用下面手动选定的那个账号，失败如实报错。',
     poolHintOn: '开着时由排序决定用哪个账号：可用优先 → 快过期先花 → 积分高。',
@@ -201,16 +207,13 @@
 
     groupModels: '模型',
     modelsLabel: '可用模型',
-    modelsHint: '点一张卡片设为默认：插件把它排到目录最前，DSH 模型选择器就默认落在它上面。',
-    modelsEmpty: '目录还是空的：先在「账号」里加一个账号，或去「其它」点刷新。',
-    autoRotateLabel: '开启自动轮换',
-    autoRotateHintOn: '开着时由排序决定用哪个账号：可用优先 → 快过期先花 → 积分高。',
-    autoRotateHintOff: '关着时只用「账号池」里手动选定的那个账号，失败如实报错。',
+    modelsHint: '勾选要出现在 DSH 模型选择器里的模型（已勾选 {checked} / {total}），至少保留一个。',
+    modelsEmpty: '目录还是空的：先在「账号」里加一个账号，或去「账号 → 其它」点刷新。',
     modelContext: '上下文 {value}',
     modelOutput: '输出 {value}',
     modelVision: '支持图片',
 
-    groupOther: '其它',
+    sectionOther: '其它',
     quotaLabel: '显示额度读数',
     quotaHint: '额度来自本机客户端控制面；没有客户端时不显示。',
     refreshLabel: '重新读取状态',
@@ -229,7 +232,7 @@
     desc: 'Uses the local desktop client when it is signed in; otherwise sign in once in the browser. Multiple accounts share one pool: selectable, switchable, automatic failover.',
     statusLine: '{count} account(s) · {models} model(s) in catalog',
 
-    groupDesktop: 'Local client',
+    sectionDesktop: 'Local client',
     desktopLabel: 'Client status',
     desktopDetected: 'Detected, session read',
     desktopMissing: 'Not detected',
@@ -240,7 +243,7 @@
     syncHint: 'Read-only. Nothing in the client is modified.',
     syncBtn: 'Sync client',
 
-    groupLogin: 'Sign in',
+    sectionLogin: 'Sign in',
     loginLabel: 'Browser sign-in',
     loginHint: 'Opens the Huawei Cloud authorization page and records the account once you finish. Works without the client.',
     loginAdd: 'Sign in to add account',
@@ -276,8 +279,7 @@
     removeConfirm: 'Remove this account record? The sign-in inside the OfficeAce client is not affected.',
     empty: 'No accounts yet. If the OfficeAce client is installed, click "Sync client"; otherwise click "Sign in".',
 
-    groupPool: 'Account pool',
-    poolToggle: 'Enable pool',
+    sectionPool: 'Account pool',
     poolLabel: 'Enable pool (automatic failover)',
     poolHintOff: 'While off, only the manually selected account below is used; failures are reported as-is.',
     poolHintOn: 'While on, ranking decides: usable first → expiring soon first → higher quota.',
@@ -290,16 +292,13 @@
 
     groupModels: 'Models',
     modelsLabel: 'Available models',
-    modelsHint: 'Click a card to make it the default: the plugin puts it first in the catalog, so the DSH model picker lands on it.',
-    modelsEmpty: 'The catalog is still empty: add an account under Accounts, or use Other → Refresh.',
-    autoRotateLabel: 'Auto-rotate accounts',
-    autoRotateHintOn: 'While on, ranking decides which account is used: usable first → expiring soon first → higher quota.',
-    autoRotateHintOff: 'While off, only the account selected in Account pool is used; failures are reported as-is.',
+    modelsHint: 'Checked models appear in the DSH model picker ({checked}/{total} checked); keep at least one.',
+    modelsEmpty: 'The catalog is still empty: add an account under Accounts, or reload from Accounts → Other.',
     modelContext: 'context {value}',
     modelOutput: 'output {value}',
     modelVision: 'images',
 
-    groupOther: 'Other',
+    sectionOther: 'Other',
     quotaLabel: 'Show quota',
     quotaHint: 'Quota comes from the local client control plane; hidden when no client is running.',
     refreshLabel: 'Reload status',
@@ -541,6 +540,14 @@
         );
       }
 
+      /** 一组行：一条小标题 + 若干 `Row`/`NoteRow`；组内相邻行之间画线。 */
+      function Group(props) {
+        return h('div', { className: 'dshc-group' },
+          h('div', { className: 'dshc-group-title' }, props.label),
+          props.children
+        );
+      }
+
       /** 只有文字的一行：说明、提示、空态。 */
       function NoteRow(props) {
         var cls = props.tone === 'warn' ? 'dshc-warn' : 'dshc-row-hint';
@@ -717,7 +724,7 @@
         var [, forceRender] = React.useState(0);
         // 预览脚本会用 initialTab 指定要截图的板块；宿主只注入 t，这里默认第一块。
         var [activeTab, setActiveTab] = React.useState(
-          typeof props.initialTab === 'string' ? props.initialTab : 'desktop'
+          props.initialTab === 'models' ? 'models' : 'accounts'
         );
 
         React.useEffect(function () {
@@ -757,15 +764,7 @@
             }
           });
         }
-        var defaultModelId;
-        if (view !== undefined && typeof view.defaultModel === 'string' && view.defaultModel !== '') {
-          defaultModelId = view.defaultModel;
-        }
-        // 记着的默认模型被上游换掉了：退回目录第一条（它本来就是「不动选择器时的那个」）。
-        if (defaultModelId !== undefined && !models.some(function (model) { return model.id === defaultModelId; })) {
-          defaultModelId = undefined;
-        }
-        if (defaultModelId === undefined && models.length > 0) defaultModelId = models[0].id;
+        // 目录每条的 `enabled` 就是「勾选表」里的状态；缺字段时按勾上处理，别把老快照读成全关。
 
         /** 统一处理动作：置忙、发请求、落提示、刷新。 */
         function run(action, body, successText) {
@@ -831,12 +830,8 @@
 
         /* 板块：导航项与右侧内容同源，避免两处各写一份标签。 */
         var tabs = [
-          { id: 'desktop', label: t('groupDesktop') },
-          { id: 'login', label: t('groupLogin') },
           { id: 'accounts', label: t('groupAccounts') },
-          { id: 'pool', label: t('groupPool') },
-          { id: 'models', label: t('groupModels') },
-          { id: 'other', label: t('groupOther') }
+          { id: 'models', label: t('groupModels') }
         ];
         var activeTabIndex = 0;
         tabs.forEach(function (tab, index) {
@@ -875,8 +870,91 @@
           : null;
 
         var paneRows;
-        if (activeTab === 'login') {
+        if (activeTab === 'models') {
+          /* 模型页：勾选表。勾上的才发给 DSH，选择器里就只出现这些。 */
+          var checkedCount = 0;
+          models.forEach(function (model) { if (model.enabled !== false) checkedCount += 1; });
           paneRows = [
+            h(NoteRow, {
+              key: 'hint',
+              text: format(t('modelsHint'), { checked: checkedCount, total: models.length })
+            })
+          ];
+          if (models.length === 0) {
+            paneRows.push(h(NoteRow, { key: 'empty', text: t('modelsEmpty') }));
+          } else {
+            paneRows.push(h('div', {
+              key: 'grid',
+              className: 'dshc-card',
+              'data-layout': 'grid',
+              role: 'group',
+              'aria-label': t('modelsLabel')
+            },
+              h('div', { className: 'dshc-models' },
+                models.map(function (model) {
+                  var enabled = model.enabled !== false;
+                  var name = typeof model.name === 'string' && model.name !== '' ? model.name : model.id;
+                  return h('button', {
+                    key: model.id,
+                    type: 'button',
+                    role: 'checkbox',
+                    className: 'dshc-model',
+                    'data-enabled': enabled ? 'true' : 'false',
+                    'aria-checked': enabled ? 'true' : 'false',
+                    title: model.id,
+                    disabled: busy,
+                    onClick: function () {
+                      void run('toggle-model', { modelId: model.id, enabled: !enabled });
+                    }
+                  },
+                    h('span', { className: 'dshc-model-name' }, name),
+                    h('span', { className: 'dshc-model-meta' }, modelMetaText(model, t)),
+                    h('span', {
+                      className: 'dshc-model-check',
+                      'data-checked': enabled ? 'true' : 'false',
+                      'aria-hidden': 'true'
+                    },
+                      enabled
+                        ? h('svg', { width: 10, height: 10, viewBox: '0 0 16 16', fill: 'none' },
+                            h('path', {
+                              d: 'M3.2 8.5l3.1 3.1 6.5-7',
+                              stroke: 'currentColor',
+                              strokeWidth: 1.8,
+                              strokeLinecap: 'round',
+                              strokeLinejoin: 'round'
+                            })
+                          )
+                        : null
+                    )
+                  );
+                })
+              )
+            ));
+          }
+        } else {
+          /* 账号页：客户端 / 登录 / 账号 / 池 / 其它五组收进同一张卡，组标题当分隔。 */
+          var accountGroups = [];
+          accountGroups.push(h(Group, { key: 'desktop', label: t('sectionDesktop') },
+            h(Row, {
+              key: 'status',
+              label: t('desktopLabel'),
+              lead: h('span', {
+                className: 'dshc-dot',
+                'data-tone': detected ? 'ok' : 'idle',
+                'aria-hidden': 'true'
+              }),
+              hint: detected ? t('desktopDetected') : t('desktopMissing'),
+              aside: h('button', {
+                type: 'button',
+                className: 'dshc-btn',
+                disabled: busy,
+                onClick: function () { void run('sync-desktop', {}); }
+              }, t('syncBtn'))
+            }),
+            reasonHint !== undefined ? h(NoteRow, { key: 'reason', tone: 'warn', text: reasonHint }) : null
+          ));
+
+          accountGroups.push(h(Group, { key: 'login', label: t('sectionLogin') },
             h(Row, {
               key: 'login',
               label: t('loginLabel'),
@@ -895,26 +973,26 @@
               busy: busy,
               onCancel: function () { void run('login-cancel', {}); }
             })
-          ];
-        } else if (activeTab === 'accounts') {
-          paneRows = [h(NoteRow, { key: 'hint', text: t('accountsHint') })];
-          if (accounts.length === 0) {
-            paneRows.push(h(NoteRow, { key: 'empty', text: t('empty') }));
-          } else {
-            accounts.forEach(function (account) {
-              paneRows.push(h(AccountRow, {
-                key: account.id,
-                account: account,
-                t: t,
-                busy: busy,
-                onToggleMember: toggleMember,
-                onTest: testAccount,
-                onRemove: removeAccount
-              }));
-            });
-          }
-        } else if (activeTab === 'pool') {
-          paneRows = [
+          ));
+
+          accountGroups.push(h(Group, { key: 'accounts', label: t('accountsLabel') },
+            h(NoteRow, { key: 'hint', text: t('accountsHint') }),
+            accounts.length === 0
+              ? h(NoteRow, { key: 'empty', text: t('empty') })
+              : accounts.map(function (account) {
+                  return h(AccountRow, {
+                    key: account.id,
+                    account: account,
+                    t: t,
+                    busy: busy,
+                    onToggleMember: toggleMember,
+                    onTest: testAccount,
+                    onRemove: removeAccount
+                  });
+                })
+          ));
+
+          accountGroups.push(h(Group, { key: 'pool', label: t('sectionPool') },
             h(SwitchRow, {
               key: 'switch',
               label: t('poolLabel'),
@@ -954,68 +1032,9 @@
                   )
                 }),
             poolEmpty ? h(NoteRow, { key: 'empty', tone: 'warn', text: t('poolEmptyMembers') }) : null
-          ];
-        } else if (activeTab === 'models') {
-          paneRows = [
-            h(SwitchRow, {
-              key: 'rotate',
-              label: t('autoRotateLabel'),
-              hint: poolEnabled ? t('autoRotateHintOn') : t('autoRotateHintOff'),
-              checked: poolEnabled,
-              disabled: busy,
-              onChange: function (next) { void run('settings', { poolEnabled: next }); }
-            }),
-            h(NoteRow, { key: 'hint', text: t('modelsHint') })
-          ];
-          if (models.length === 0) {
-            paneRows.push(h(NoteRow, { key: 'empty', text: t('modelsEmpty') }));
-          } else {
-            paneRows.push(h('div', {
-              key: 'grid',
-              className: 'dshc-card',
-              'data-layout': 'grid',
-              role: 'radiogroup',
-              'aria-label': t('modelsLabel')
-            },
-              h('div', { className: 'dshc-models' },
-                models.map(function (model) {
-                  var selected = model.id === defaultModelId;
-                  var name = typeof model.name === 'string' && model.name !== '' ? model.name : model.id;
-                  return h('button', {
-                    key: model.id,
-                    type: 'button',
-                    role: 'radio',
-                    className: 'dshc-model',
-                    'aria-checked': selected ? 'true' : 'false',
-                    title: model.id,
-                    disabled: busy,
-                    onClick: function () { void run('default-model', { modelId: model.id }); }
-                  },
-                    h('span', { className: 'dshc-model-name' }, name),
-                    h('span', { className: 'dshc-model-meta' }, modelMetaText(model, t)),
-                    selected ? h('svg', {
-                      className: 'dshc-model-check',
-                      width: 13,
-                      height: 13,
-                      viewBox: '0 0 16 16',
-                      fill: 'none',
-                      'aria-hidden': 'true'
-                    },
-                      h('path', {
-                        d: 'M3.2 8.5l3.1 3.1 6.5-7',
-                        stroke: 'currentColor',
-                        strokeWidth: 1.8,
-                        strokeLinecap: 'round',
-                        strokeLinejoin: 'round'
-                      })
-                    ) : null
-                  );
-                })
-              )
-            ));
-          }
-        } else if (activeTab === 'other') {
-          paneRows = [
+          ));
+
+          accountGroups.push(h(Group, { key: 'other', label: t('sectionOther') },
             h(Row, {
               key: 'refresh',
               label: t('refreshLabel'),
@@ -1027,27 +1046,9 @@
                 onClick: function () { void run('refresh', {}); }
               }, t('refresh'))
             })
-          ];
-        } else {
-          paneRows = [
-            h(Row, {
-              key: 'desktop',
-              label: t('desktopLabel'),
-              lead: h('span', {
-                className: 'dshc-dot',
-                'data-tone': detected ? 'ok' : 'idle',
-                'aria-hidden': 'true'
-              }),
-              hint: detected ? t('desktopDetected') : t('desktopMissing'),
-              aside: h('button', {
-                type: 'button',
-                className: 'dshc-btn',
-                disabled: busy,
-                onClick: function () { void run('sync-desktop', {}); }
-              }, t('syncBtn'))
-            }),
-            reasonHint !== undefined ? h(NoteRow, { key: 'reason', tone: 'warn', text: reasonHint }) : null
-          ];
+          ));
+
+          paneRows = accountGroups;
         }
 
         return h('div', { className: 'dshc-root' },

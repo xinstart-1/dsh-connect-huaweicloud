@@ -116,14 +116,13 @@ function demoSnapshot(nowMs, version) {
     desktopDetected: false,
     desktopReason: 'desktop-missing',
     models: [
-      { id: 'deepseek-v4.1-flash', name: 'deepseek-v4.1-flash', contextWindow: 1_000_000, maxTokens: 131_072, supportsImages: false },
-      { id: 'deepseek-v4-pro', name: 'deepseek-v4-pro', contextWindow: 1_000_000, maxTokens: 131_072, supportsImages: false },
-      { id: 'glm-5.3', name: 'glm-5.3', contextWindow: 1_000_000, maxTokens: 131_072, supportsImages: false },
-      { id: 'kimi-k3', name: 'kimi-k3', contextWindow: 1_000_000, maxTokens: 131_072, supportsImages: false },
-      { id: 'deepseek-v4.1-flash-vl', name: 'deepseek-v4.1-flash-vl', contextWindow: 200_000, maxTokens: 32_768, supportsImages: true },
-      { id: 'glm-5.2', name: 'glm-5.2', contextWindow: 1_000_000, maxTokens: 131_072, supportsImages: false },
+      { id: 'deepseek-v4.1-flash', name: 'deepseek-v4.1-flash', contextWindow: 1_000_000, maxTokens: 131_072, supportsImages: false, enabled: true },
+      { id: 'deepseek-v4-pro', name: 'deepseek-v4-pro', contextWindow: 1_000_000, maxTokens: 131_072, supportsImages: false, enabled: true },
+      { id: 'glm-5.3', name: 'glm-5.3', contextWindow: 1_000_000, maxTokens: 131_072, supportsImages: false, enabled: false },
+      { id: 'kimi-k3', name: 'kimi-k3', contextWindow: 1_000_000, maxTokens: 131_072, supportsImages: false, enabled: true },
+      { id: 'deepseek-v4.1-flash-vl', name: 'deepseek-v4.1-flash-vl', contextWindow: 200_000, maxTokens: 32_768, supportsImages: true, enabled: false },
+      { id: 'glm-5.2', name: 'glm-5.2', contextWindow: 1_000_000, maxTokens: 131_072, supportsImages: false, enabled: true },
     ],
-    defaultModel: 'deepseek-v4.1-flash',
   };
 }
 
@@ -421,7 +420,7 @@ ${markup}
 }
 
 /** 设置页的板块 id，与 bundle 里 tabs 的 id 一一对应；gate 会逐块渲染。 */
-const PREVIEW_TABS = ['desktop', 'login', 'accounts', 'pool', 'models', 'other'];
+const PREVIEW_TABS = ['accounts', 'models'];
 
 /** 直接执行时才起服务；被测试 import 时不跑。 */
 const invokedDirectly = process.argv[1] !== undefined && process.argv[1].endsWith('preview-ui.mjs');

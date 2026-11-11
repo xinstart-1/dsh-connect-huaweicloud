@@ -28,7 +28,7 @@ export const ACTIONS: readonly HostAction[] = [
   'remove-account',
   'members',
   'settings',
-  'default-model',
+  'toggle-model',
   'test-account',
 ];
 

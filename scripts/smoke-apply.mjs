@@ -5,9 +5,10 @@
  * 「Cordis 接不接受这套装配」—— 真 Context 会暴露服务缺失、effect 泄漏、注册顺序
  * 这类问题，而它们只在宿主启动时才炸。
  *
- * 除了装配形状，这里还走一遍**真实路由**：POST `default-model` → 状态落盘 → GET
- * `status` 的第一条目录必须是刚选的模型。这条链是「点卡片设为默认」的全部路径，
- * 少了任何一环（动作白名单、状态写入、目录顺序、adapter 广播）界面都会静默不生效。
+ * 除了装配形状，这里还走一遍**真实路由**：POST `toggle-model` → 状态落盘 →
+ * GET `status` 里那条必须是 `enabled: false` → 模型发现有把它排除。这条链是
+ * 「取消勾选一个模型」的全部路径，少了任何一环（动作白名单、状态写入、过滤、
+ * adapter 广播）界面都会静默不生效。
  *
  * 状态写进临时 `DSH_HOME`，绝不碰本机真实插件状态。
  *
@@ -52,7 +53,7 @@ ctx.provide('llm', {
     return () => {};
   },
   registerModelDiscovery(namespace, fn) {
-    registered.discovery.push({ namespace, type: typeof fn });
+    registered.discovery.push({ namespace, type: typeof fn, discover: fn });
     return () => {};
   },
 });
@@ -140,39 +141,55 @@ if (actionRoute === undefined || statusRoute === undefined) {
 
 /** 只在没有更早的问题时继续：前面坏了，后面的失败都是噪音。 */
 if (problems.length === 0 && actionRoute !== undefined && statusRoute !== undefined) {
-  // ── 1. 选默认模型：动作必须成功，并且广播一次 adapter 更新 ──────────────
+  // ── 1. 取消勾选一个模型：动作必须成功，并且广播一次 adapter 更新 ──────────
   const actionRes = fakeResponse();
-  actionRoute.handler(fakeRequest({ body: JSON.stringify({ action: 'default-model', modelId: 'glm-5.3' }) }), actionRes);
+  actionRoute.handler(fakeRequest({ body: JSON.stringify({ action: 'toggle-model', modelId: 'glm-5.3', enabled: false }) }), actionRes);
   await actionRes.done;
   const actionReply = JSON.parse(actionRes.payload);
   if (actionRes.status !== 200 || actionReply.ok !== true) {
-    problems.push(`default-model 动作失败：${actionRes.status} ${actionRes.payload}`);
+    problems.push(`toggle-model 动作失败：${actionRes.status} ${actionRes.payload}`);
   }
   if (registered.replaceCalls !== 1) {
-    problems.push(`目录顺序变化应广播 1 次 adapter 更新，实际 ${String(registered.replaceCalls)} 次`);
+    problems.push(`勾选变化应广播 1 次 adapter 更新，实际 ${String(registered.replaceCalls)} 次`);
   }
 
-  // ── 2. 状态落盘：默认模型经界面动作写进了插件状态文件 ───────────────────
+  // ── 2. 状态落盘：取消名单经界面动作写进了插件状态文件 ────────────────────
   const statePath = join(tempHome, '.huaweicloud-connect', 'dsh-connect-huaweicloud-state.json');
   if (!existsSync(statePath)) {
     problems.push(`状态文件没写出来：${statePath}`);
   } else {
     const state = JSON.parse(readFileSync(statePath, 'utf8'));
-    if (state.defaultModel !== 'glm-5.3') problems.push(`状态里没有 defaultModel：${String(state.defaultModel)}`);
+    const off = Array.isArray(state.disabledModels) ? state.disabledModels : [];
+    if (!off.includes('glm-5.3')) problems.push(`状态里没有 disabledModels：${JSON.stringify(state.disabledModels)}`);
   }
 
-  // ── 3. 状态快照：第一条目录必须是默认模型（界面卡片与选择器同一顺序）───
+  // ── 3. 状态快照：被取消的那条还在目录里，但 enabled=false ─────────────────
   const statusRes = fakeResponse();
   statusRoute.handler(fakeRequest({ method: 'GET' }), statusRes);
   await statusRes.done;
   const status = JSON.parse(statusRes.payload);
-  if (status.defaultModel !== 'glm-5.3') problems.push(`status.defaultModel 是 ${String(status.defaultModel)}`);
   if (!Array.isArray(status.models) || status.models.length === 0) {
     problems.push('status.models 不是非空数组');
-  } else if (status.models[0]?.id !== 'glm-5.3') {
-    problems.push(`status.models 第一条是 ${String(status.models[0]?.id)}，应为 glm-5.3`);
+  } else {
+    const target = status.models.find((entry) => entry.id === 'glm-5.3');
+    if (target === undefined) problems.push('取消勾选的模型从 status.models 里整条消失了，应保留并标 enabled=false');
+    else if (target.enabled !== false) problems.push(`status.models 里 glm-5.3 的 enabled 是 ${String(target.enabled)}，应为 false`);
+    const checked = status.models.filter((entry) => entry.enabled !== false).length;
+    if (checked !== status.models.length - 1) {
+      problems.push(`应有 ${String(status.models.length - 1)} 个勾选项，实际 ${String(checked)}`);
+    }
   }
-  if (status.modelCount !== undefined) problems.push('status 里还留着旧的 modelCount 字段');
+  if (status.defaultModel !== undefined) problems.push('status 里还留着旧的 defaultModel 字段');
+
+  // ── 4. 模型发现只返回勾上的那些 ──────────────────────────────────────────
+  const found = await registered.discovery[0].discover({ provider: 'officeace', settingsNs: 'officeace' });
+  if (!Array.isArray(found)) {
+    problems.push('模型发现没有返回数组');
+  } else if (found.some((entry) => entry.id === 'glm-5.3')) {
+    problems.push('模型发现把取消勾选的 glm-5.3 也返回了，选择器里会照旧出现它');
+  } else if (found.length === 0) {
+    problems.push('模型发现返回空目录，选择器会整组消失');
+  }
 }
 
 if (problems.length > 0) {
@@ -198,5 +215,5 @@ rmSync(tempHome, { recursive: true, force: true });
 console.log(
   `ok   apply 装配成功：adapter ${String(registered.adapters.length)} / provider ${String(registered.providers.length)} / ` +
     `发现 ${String(registered.discovery.length)} / 路由 ${String(registered.routes.length)} / disposer ${String(disposers.length)} / ` +
-    `default-model 端到端通`,
+    `toggle-model 端到端通`,
 );

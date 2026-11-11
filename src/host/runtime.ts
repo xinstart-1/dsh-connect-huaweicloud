@@ -21,6 +21,7 @@ import type {
   ActionResult,
   GatewayCredential,
   HostAction,
+  ModelView,
   QuotaReading,
   StatusSnapshot,
   StoredAccount,
@@ -69,7 +70,7 @@ export interface RuntimeOptions {
   readonly buildStatus: (input: StatusInput) => Promise<StatusSnapshot>;
   readonly warn: (message: string) => void;
   /** 目录变化后通知 adapter 重建 profiles。 */
-  readonly onCatalog?: (models: readonly GatewayModel[]) => void;
+  readonly onCatalog?: () => void;
   /** 当前服务账号变化时通知入口（状态里要显示「当前使用」）。 */
   readonly onActiveChange?: (id: string | undefined) => void;
   readonly now?: () => number;
@@ -81,8 +82,10 @@ export interface Runtime {
   status(): Promise<StatusSnapshot>;
   /** 执行一个白名单动作。 */
   run(action: HostAction, body: Record<string, unknown>): Promise<ActionResult>;
-  /** 当前可见目录（adapter 与模型发现都读它）。 */
+  /** 完整目录（上游顺序；shim 钳制与状态视图读它，不受勾选影响）。 */
   catalog(): readonly GatewayModel[];
+  /** 对 DSH 可见的目录（勾选过滤后的那份；adapter 与模型发现读它）。 */
+  advertised(): readonly GatewayModel[];
   /** 上一次桌面端探测结果（状态快照读它）。 */
   desktop(): DesktopProbe;
   /** 某账号的额度读数（状态快照读它）。 */
@@ -116,27 +119,24 @@ function boolOf(body: Record<string, unknown>, key: string): boolean | undefined
 }
 
 /**
- * 把默认模型排到目录最前；只改顺序、不改内容。
+ * 勾选过滤：把用户取消勾选的模型从目录里去掉，**保留上游顺序**。
  *
- * DSH 的模型选择器按 adapter 声明的顺序列出（适配层自己声明「adapter-preferred
- * order」），所以「默认模型」在这套架构里唯一能落地的位置就是目录顺序：把选中的
- * 那条放第一行，选择器打开时默认落在它上面。目录里查不到这个 id（模型被下架/改名）
- * 时按原顺序，**不报错**——上游目录本来就会变。
+ * DSH 的模型选择器按 adapter 声明的顺序列出，「模型」面板的勾选决定这份目录里出现
+ * 哪些模型。存的是取消名单，所以上游新增的模型默认可见；过滤结果为空（手改状态文件
+ * 把全部取消）时退回完整目录——选择器里一个模型都没有，等于插件把自己下架了。
  *
  * @param models - 上游目录（顺序有意义）。
- * @param defaultId - 用户选定的默认模型 id；没选过是 `undefined`。
- * @returns 默认模型在前的目录（已经是第一位时原样返回同一个数组）。
+ * @param disabled - 用户取消勾选的模型 id；缺省表示全勾。
+ * @returns 可见目录（没有取消项时原样返回同一个数组）。
  */
-export function orderCatalog(
+export function filterEnabledModels(
   models: readonly GatewayModel[],
-  defaultId: string | undefined,
+  disabled: readonly string[] | undefined,
 ): readonly GatewayModel[] {
-  if (defaultId === undefined) return models;
-  const index = models.findIndex((entry) => entry.id === defaultId);
-  if (index <= 0) return models;
-  const head = models[index];
-  if (head === undefined) return models;
-  return [head, ...models.slice(0, index), ...models.slice(index + 1)];
+  if (disabled === undefined || disabled.length === 0) return models;
+  const off = new Set(disabled);
+  const kept = models.filter((entry) => !off.has(entry.id));
+  return kept.length > 0 ? kept : models;
 }
 
 /**
@@ -159,14 +159,23 @@ export function createRuntime(options: RuntimeOptions): Runtime {
   const setCatalog = (next: readonly GatewayModel[]): void => {
     if (next.length === 0) return;
     catalog = next;
-    options.onCatalog?.(orderedCatalog());
+    options.onCatalog?.();
   };
 
+  /** 用户取消勾选的模型 id；列表里可能含上游已下架的 id，比较时逐条对目录。 */
+  const disabledModels = (): readonly string[] => options.readState().disabledModels ?? [];
+
   /**
-   * 对外可见的目录：用户选定的默认模型排到最前（纯函数见 {@link orderCatalog}）。
+   * 对 DSH 可见的目录：勾选表里勾上的模型，保留上游顺序。
    */
-  const orderedCatalog = (): readonly GatewayModel[] =>
-    orderCatalog(catalog, options.readState().defaultModel);
+  const advertisedCatalog = (): readonly GatewayModel[] =>
+    filterEnabledModels(catalog, disabledModels());
+
+  /** 卡片用的模型视图：每条带上自己的勾选状态。 */
+  const viewModels = (): ModelView[] => {
+    const shown = new Set(advertisedCatalog().map((entry) => entry.id));
+    return catalog.map((entry) => ({ ...entry, enabled: shown.has(entry.id) }));
+  };
 
   /**
    * 按优先级列出可尝试的账号 id。
@@ -235,7 +244,7 @@ export function createRuntime(options: RuntimeOptions): Runtime {
       accounts: stored,
       ...(activeId === undefined ? {} : { activeId }),
       desktop: probed,
-      models: orderedCatalog(),
+      models: viewModels(),
     });
   };
 
@@ -348,13 +357,27 @@ export function createRuntime(options: RuntimeOptions): Runtime {
           return { ok: true, status: await statusOf() };
         }
 
-        case 'default-model': {
+        case 'toggle-model': {
           const modelId = textOf(body, 'modelId');
-          if (modelId === undefined) return { ok: false, message: '缺少 modelId' };
-          await options.saveState({ defaultModel: modelId });
-          // 目录顺序变了：让 adapter 重新注册，DSH 的模型选择器才会跟着换默认项。
-          options.onCatalog?.(orderedCatalog());
-          return { ok: true, message: '已设为默认模型', status: await statusOf() };
+          const enabled = boolOf(body, 'enabled');
+          if (modelId === undefined || enabled === undefined) {
+            return { ok: false, message: '缺少 modelId 或 enabled' };
+          }
+          if (!catalog.some((entry) => entry.id === modelId)) {
+            return { ok: false, message: '目录里没有这个模型，先刷新目录' };
+          }
+          // 只保留仍然存在于目录里的取消项：上游下架又上架的模型不该继承旧的选择。
+          const known = new Set(catalog.map((entry) => entry.id));
+          const off = new Set(disabledModels().filter((id) => known.has(id)));
+          if (enabled) off.delete(modelId);
+          else off.add(modelId);
+          if (off.size >= catalog.length) {
+            return { ok: false, message: '至少要留一个勾选的模型' };
+          }
+          await options.saveState({ disabledModels: [...off] });
+          // 可见集合变了：让 adapter 重新注册并广播，DSH 的模型选择器才跟着变。
+          options.onCatalog?.();
+          return { ok: true, status: await statusOf() };
         }
 
         case 'test-account': {
@@ -389,7 +412,11 @@ export function createRuntime(options: RuntimeOptions): Runtime {
     },
 
     catalog() {
-      return orderedCatalog();
+      return catalog;
+    },
+
+    advertised() {
+      return advertisedCatalog();
     },
 
     desktop() {

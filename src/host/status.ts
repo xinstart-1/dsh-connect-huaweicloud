@@ -25,7 +25,7 @@ export interface StatusDeps {
     readonly accountPoolEnabled: boolean;
     readonly enabledAccounts: readonly string[];
     readonly selectedId?: string;
-    readonly defaultModel?: string;
+    readonly disabledModels?: readonly string[];
   };
   /** 桌面端探测结果；由 runtime 缓存后传进来。 */
   readonly desktop: () => { readonly installed: boolean; readonly reason?: string };
@@ -41,7 +41,7 @@ export interface StatusInput {
   readonly accounts: readonly StoredAccount[];
   readonly activeId?: string;
   readonly desktop: { readonly installed: boolean; readonly reason?: string };
-  /** 当前可见目录，调用方已按默认模型排好序。 */
+  /** 目录全部模型（每条带勾选状态），由调用方按上游顺序铺好。 */
   readonly models: readonly ModelView[];
 }
 
@@ -102,7 +102,6 @@ export function createStatus(deps: StatusDeps): (input: StatusInput) => Promise<
       desktopDetected: input.desktop.installed,
       ...(input.desktop.reason === undefined ? {} : { desktopReason: input.desktop.reason }),
       models: input.models,
-      ...(state.defaultModel === undefined ? {} : { defaultModel: state.defaultModel }),
     };
   };
 }

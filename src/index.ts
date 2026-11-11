@@ -168,9 +168,9 @@ export async function apply(ctx: Context, rawConfig: HuaweiCloudConfig): Promise
     warn,
     onCatalog: () => {
       if (adapter === undefined) return;
-      // 顺序变了要两步：先让 provider 快照重建（新顺序），再 replace 一次把
+      // 可见集合变了要两步：先让 provider 快照重建（新目录），再 replace 一次把
       // `llm/adapters-updated` 广播出去 —— 界面监听这个事件才会重新拉目录，
-      // 选择器的顺序才会当场跟着变，否则要等下次启动。
+      // 选择器里的条目才会当场跟着增减，否则要等下次启动。
       adapter.invalidate();
       announceCatalog?.();
     },
@@ -214,7 +214,7 @@ export async function apply(ctx: Context, rawConfig: HuaweiCloudConfig): Promise
 
   // 2. 装配 adapter 并注册。目录是兜底也能注册 —— 见文件头第 1 条。
   adapter = createHuaweiCloudAdapter({
-    catalog: () => runtime?.catalog() ?? [],
+    catalog: () => runtime?.advertised() ?? [],
     baseUrl: () => shim?.baseUrl ?? 'http://127.0.0.1:1',
     token: () => shim?.token ?? '',
   });
@@ -236,7 +236,7 @@ export async function apply(ctx: Context, rawConfig: HuaweiCloudConfig): Promise
   ctx.llm.registerModelDiscovery(SETTINGS_NS, async (request) => {
     if (request.provider !== undefined && request.provider !== PROVIDER) return [];
     if (!config.enabled) return [];
-    return toLlmModelInfos(runtime?.catalog() ?? []);
+    return toLlmModelInfos(runtime?.advertised() ?? []);
   });
 
   // 3. 卡片用的两条宿主路由（令牌不进页面）。

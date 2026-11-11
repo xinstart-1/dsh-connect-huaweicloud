@@ -372,26 +372,34 @@ export interface Accounts {
 - `POST /plugins/dsh-connect-huaweicloud/action`，体 `{ action: HostAction, … }` → `ActionResult`
 
 界面必须有：
-1. 顶部一行状态（版本、模型数、是否检测到客户端）
-2. 账号表格：勾选框（进池）、账号名、来源、可用性、额度、删除
-3. 「登录添加账号」按钮 → 调 `login-start` → 打开 `authorizeUrl` → 轮询 `login-status`
-4. 「同步本机客户端」按钮 → `sync-desktop`
-5. 账号池总开关 + 手动选号下拉（池关着时才显示）
-6. 板块导航横排一行（窗口窄了自动折行），当前板块用下划线标出；板块标签只在 `tabs` 里定义一次，内容区标题也读它
-7. 「模型」板块：两列模型卡片（名称 + 上下文/输出 + 是否支持图片），点一张调 `default-model`
+1. 顶部一行状态（版本、账号数、模型数）
+2. **两个板块**：账号（默认）/ 模型。板块导航横排一行，当前板块用下划线标出；板块标签只在 `tabs` 里定义一次，内容区标题也读它
+3. 「账号」板块把客户端 / 登录 / 账号 / 账号池 / 其它收成一张卡里的五组，组标题当分隔：
+   - 客户端状态 + 「同步本机客户端」→ `sync-desktop`
+   - 「登录添加账号」→ `login-start` → 打开 `authorizeUrl` → 轮询 `login-status`
+   - 账号行：勾选框（进池）、账号名、来源、可用性、额度、测试、删除
+   - 账号池总开关 + 手动选号下拉（池关着时才显示）
+   - 「重新读取状态」→ `refresh`
+4. 「模型」板块：两列模型卡片（名称 + 上下文/输出 + 是否支持图片），每张右上角一个勾选框，
+   切换调 `toggle-model`。**勾上␣=␣出现在 DSH 的模型选择器里**，不是「设为默认」
 
 ---
 
 ## F. `host/runtime.ts` + `host/status.ts`（写者：pool）
 
-**目录顺序不变量**：`Runtime.catalog()` 返回的永远是「默认模型排最前」的视图。
+**目录过滤不变量**：`Runtime.catalog()` 是上游完整目录；`Runtime.advertised()` 是
+「勾选表过滤后」的那份，**保持上游顺序**，adapter 与模型发现都读它。
 
-- 默认模型 id 存在 `PluginState.defaultModel`（`state.ts`，不走 settings）。
-- 排序只改顺序不改内容；id 不在目录里时返回原顺序（上游下架模型不是错误）。
-- `status()` 里的 `models` 与 `catalog()` **同一顺序**：界面第一张卡片 = 选择器第一项。
-- `default-model` 动作：`saveState({ defaultModel })` + `onCatalog(orderedCatalog())`，
-  让 adapter 重新注册模型——不重注册的话选择器的顺序不会跟着变。
+- 取消名单存在 `PluginState.disabledModels`（`state.ts`，不走 settings）。存取消项而不是
+  启用项，是为了让上游后来新增的模型默认可见；名单里查不到的 id 直接忽略。
+- 过滤只删条目、不改顺序、不重建对象（上游新加的字段不会丢）。
+- 过滤结果为空时退回完整目录：选择器里一个模型都没有等于插件把自己下架了。
+- `status()` 里的 `models` 是**完整目录**，每条带 `enabled: boolean`（界面勾选框读它），
+  所以被取消的模型仍显示在卡片里，只是没勾。
+- `toggle-model` 动作：`{ modelId, enabled }` → 校验 id 在目录里、至少留一个勾选 →
+  `saveState({ disabledModels })` + `onCatalog()`，让 adapter 重新注册模型并广播
+  `llm/adapters-updated`——不重注册的话选择器里的条目不会变。
 
-`StatusSnapshot` 新增/替换字段：
-- `models: readonly ModelView[]`（替换原 `modelCount: number`）
-- `defaultModel?: string`（没选过时缺省；界面把目录第一条当默认）
+`StatusSnapshot` 字段：
+- `models: readonly ModelView[]`（完整目录 + 每条 `enabled`；替换原 `modelCount: number`）
+- **没有** `defaultModel`：模型可见性由勾选表决定，DSH 自己记住选择器里点的那一项。
