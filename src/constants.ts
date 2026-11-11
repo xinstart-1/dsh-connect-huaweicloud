@@ -14,7 +14,7 @@
 export const PROVIDER = 'officeace';
 
 /** 插件版本号（卡片与日志显示）。与 `package.json` 的 `version` 一致，由 gate 校验。 */
-export const VERSION = '0.0.14';
+export const VERSION = '0.0.15';
 
 /** 设置页命名空间。 */
 export const SETTINGS_NS = 'officeace';
@@ -202,14 +202,27 @@ export const CODE_POLL_INTERVAL_MS = 2_000;
 /** 模型目录缓存时长。 */
 export const CATALOG_TTL_MS = 10 * 60 * 1000;
 
-/** 额度读数缓存时长（卡片轮询不该每次都打本机控制面）。 */
-export const QUOTA_TTL_MS = 2 * 60 * 1000;
-
 /** 倍率是运营级事件，20 分钟足够，避免反复请求本机控制面。 */
 export const MODEL_RATES_TTL_MS = 20 * 60 * 1000;
 
 /** 上下文窗口与推理能力是模型级事实，30 分钟读一次就够。 */
 export const STUDIO_MODELS_TTL_MS = 30 * 60 * 1000;
+
+/**
+ * 积分读数的缓存时长：要短。
+ *
+ * 卡片轮询与输入框旁读数共用这一份缓存，花掉积分后用户马上就想看到数字变了；
+ * 而这次请求本机、几十毫秒就回，5 秒一次完全不心疼。
+ */
+export const CREDITS_TTL_MS = 5_000;
+
+/**
+ * 最近一次额度读数的新鲜窗口。
+ *
+ * 宿主状态快照按需刷新，缓存过期时不会主动去读本机控制面（那是轮询的活）；读数只要在
+ * 这个窗口内就照样贴进状态，免得界面因为「刚从缓存里取」而整块消失。
+ */
+export const QUOTA_FRESH_MS = 10 * 60 * 1000;
 
 /** 图片请求预算，与 `dsh-llm-pi-ai` 的默认值一致。 */
 export const REQUEST_IMAGE_BUDGETS = {

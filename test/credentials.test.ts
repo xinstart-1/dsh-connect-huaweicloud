@@ -151,4 +151,35 @@ describe('额度读数', () => {
     const reading = toQuotaReading('not an object', 3000);
     assert.deepEqual(reading, { readAtMs: 3000 });
   });
+
+  test('真上游形状（totalCredits / usedCredits / creditGroups）→ 归一', () => {
+    // 这份是从本机控制面真实抓下来的形状，之前按 total/quota 猜的解析在它上一个字段都
+    // 命中不了，读数只剩 readAtMs，界面整块不显示。钉住它。
+    const reading = toQuotaReading(
+      {
+        planId: 'officeace.personal.package.trial',
+        planName: '个人体验版',
+        tier: 'trial',
+        status: 'active',
+        usedCredits: 892.42,
+        totalCredits: 4600,
+        creditGroups: [
+          { key: 'plan-1', kind: 'plan', name: '个人体验版', remaining: 500, total: 500, expired: false },
+          { key: 'bonus-1', kind: 'bonus', name: '新用户专属福利', remaining: 3207.58, total: 4000, expired: false },
+          { key: 'bonus-2', kind: 'bonus', name: '每日签到有礼', remaining: 0, total: 100, expired: true },
+        ],
+      },
+      4000,
+    );
+    assert.equal(reading.total, 4600);
+    assert.equal(reading.used, 892.42);
+    assert.equal(reading.plan, '个人体验版');
+    // 分子账只算没过期的；过期那份额度已经不能花了。
+    assert.ok(Math.abs((reading.remaining ?? 0) - 3707.58) < 0.01, `剩余应约 3707.58，实际 ${String(reading.remaining)}`);
+  });
+
+  test('creditGroups 缺失时退回 totalCredits - usedCredits', () => {
+    const reading = toQuotaReading({ totalCredits: 4600, usedCredits: 1000 }, 5000);
+    assert.equal(reading.remaining, 3600);
+  });
 });

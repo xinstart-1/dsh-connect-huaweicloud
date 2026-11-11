@@ -19,7 +19,7 @@
  */
 
 import { request } from 'node:https';
-import { LOCAL_CONTROL_PORTS, QUOTA_TTL_MS, SESSION_COOKIE_NAME } from '../constants.ts';
+import { CREDITS_TTL_MS, LOCAL_CONTROL_PORTS, SESSION_COOKIE_NAME } from '../constants.ts';
 import type { LocalSession } from '../credentials/dpapi.ts';
 import type { QuotaReading } from '../types.ts';
 import { getLocalJson } from './local-control.ts';
@@ -85,17 +85,34 @@ export function toQuotaReading(body: unknown, readAtMs: number): QuotaReading {
     nested !== null && typeof nested === 'object' && !Array.isArray(nested)
       ? (nested as Record<string, unknown>)
       : record;
+  // 真上游（`/api/subscription/current`）用的是 `totalCredits` / `usedCredits`，外加一份
+  // 分账 `creditGroups`；早先按 `total` / `used` / `remaining` 猜的那套在真响应上一个
+  // 都命中不了，结果是「读数里只有 readAtMs、界面整块不显示」。两套名字都认。
+  const groups = Array.isArray(source['creditGroups'])
+    ? (source['creditGroups'] as unknown[]).filter(
+        (entry): entry is Record<string, unknown> => entry !== null && typeof entry === 'object' && !Array.isArray(entry),
+      )
+    : [];
 
-  const total = num(source['total']) ?? num(source['quota']);
-  const used = num(source['used']);
+  const total = num(source['totalCredits']) ?? num(source['total']) ?? num(source['quota']);
+  const used = num(source['usedCredits']) ?? num(source['used']);
+  const remainingFromGroups = groups.length === 0
+    ? undefined
+    : groups
+        .filter((group) => group['expired'] !== true)
+        .reduce((sum, group) => sum + (num(group['remaining']) ?? 0), 0);
   const remaining =
-    num(source['remaining']) ?? (total !== undefined && used !== undefined ? total - used : undefined);
+    num(source['remaining']) ??
+    remainingFromGroups ??
+    (total !== undefined && used !== undefined ? total - used : undefined);
   const plan =
-    typeof source['plan'] === 'string'
-      ? source['plan']
-      : typeof source['package_name'] === 'string'
-        ? source['package_name']
-        : undefined;
+    typeof source['planName'] === 'string'
+      ? source['planName']
+      : typeof source['plan'] === 'string'
+        ? source['plan']
+        : typeof source['package_name'] === 'string'
+          ? source['package_name']
+          : undefined;
 
   return {
     ...(total === undefined ? {} : { total }),
@@ -186,7 +203,7 @@ export function createQuotaReader(deps: QuotaDeps): QuotaReader {
   return {
     async read(accountId, userId) {
       const cached = cache.get(accountId);
-      if (cached !== undefined && now() - cached.readAtMs < QUOTA_TTL_MS) return cached;
+      if (cached !== undefined && now() - cached.readAtMs < CREDITS_TTL_MS) return cached;
 
       const pending = inflight.get(accountId);
       if (pending !== undefined) return pending;

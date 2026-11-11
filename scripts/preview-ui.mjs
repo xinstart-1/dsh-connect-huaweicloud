@@ -75,7 +75,7 @@ function demoSnapshot(nowMs, version, stale = false) {
         stsRemainingMs: 42 * 60 * 1000,
         inPool: true,
         usable: true,
-        quota: { total: 20000, used: 1200, remaining: 18800, plan: '个人体验版', readAtMs: nowMs },
+        quota: { total: 4600, used: 892.42, remaining: 3707.58, plan: '个人体验版', readAtMs: nowMs },
         syncedAtMs: nowMs - 60_000,
       },
       {
@@ -214,6 +214,8 @@ function createPreviewRuntime(snapshot) {
   const modules = [];
   const dictionaries = {};
   let section;
+  /** 输入框旁的槽位组件（`conversation.input.right`）：读数版式单独立一张图验。 */
+  const composerSlots = [];
 
   return {
     React,
@@ -221,6 +223,10 @@ function createPreviewRuntime(snapshot) {
     errors,
     get css() {
       return cssParts.join('\n');
+    },
+    /** 输入框旁槽位的注册参数（id / order / name），供自检断言。 */
+    get composerOptions() {
+      return composerSlots[0]?.options;
     },
     /** 执行 bundle 并 `apply` 进假 ctx，拿到 settings.section 组件。 */
     boot(source) {
@@ -285,12 +291,17 @@ function createPreviewRuntime(snapshot) {
           },
           register(options, component) {
             if (options?.name === 'settings.section') section = component;
+            if (options?.name === 'conversation.input.right') {
+              // 输入框旁的读数与设置页是两个槽位，各收集各的；改名与顺序都断言。
+              composerSlots.push({ options, component });
+            }
             return { dispose() {} };
           },
         },
       });
 
       if (typeof section !== 'function') throw new Error('没拿到 settings.section 组件');
+      if (composerSlots.length === 0) throw new Error('没拿到 conversation.input.right 组件');
       return this;
     },
     /** 渲染到 HTML：先跑一帧、执行副作用、再跑一帧，让异步读到快照后的状态落下来。 */
@@ -308,6 +319,40 @@ function createPreviewRuntime(snapshot) {
         hooks.index = 0;
         hooks.effects = [];
         markup = renderToString(section({ t: translate, initialTab: options.tab }));
+        const effects = hooks.effects;
+        hooks.effects = [];
+        for (const effect of effects) {
+          try {
+            effect();
+          } catch (error) {
+            errors.push(`useEffect: ${error.message}`);
+          }
+        }
+      }
+      return markup;
+    },
+    /**
+     * 输入框旁读数的版式：用一个假的选择器条包一层，模拟「读数紧贴在模型选择器左侧」。
+     *
+     * 真宿主里这两块是 `input.right`（list）与 `input.model`（single）相邻的两个槽；
+     * 这里把它们摆成一个 flex 行，就能看出间距、高度、字号是否与选择器对得齐。
+     */
+    composerMarkup(options = {}) {
+      if (options.reset === true) hooks.values = [];
+      const dictionary = Object.values(dictionaries)[0]?.zh ?? {};
+      const translate = (key) => (typeof dictionary[key] === 'string' ? dictionary[key] : key);
+      const entry = composerSlots[0];
+      const h = React.createElement;
+      let markup = '';
+      for (let pass = 0; pass < 4; pass += 1) {
+        hooks.index = 0;
+        hooks.effects = [];
+        markup = renderToString(
+          h('div', { className: 'dshc-demo-row' },
+            entry.component({ t: translate }),
+            h('div', { className: 'dshc-demo-model' }, 'DeepSeek-V4.1-Flash-1017 · 0.18x')
+          )
+        );
         const effects = hooks.effects;
         hooks.effects = [];
         for (const effect of effects) {
@@ -492,9 +537,64 @@ if (invokedDirectly) {
       console.error(`CSS 缺少被使用的类名：${missing.join(', ')}`);
       process.exit(1);
     }
+    // 输入框旁读数是另一个槽位：注册名/顺序错了宿主会把整块吃掉，而设置页照样全绿，
+    // 所以这里强制验一遍「注册了、渲染出字了」。
+    const composer = runtime.composerMarkup({ reset: true });
+    if (runtime.errors.length > 0) {
+      console.error(`输入框读数渲染报错：
+  ${runtime.errors.join(String.fromCharCode(10) + '  ')}`);
+      process.exit(1);
+    }
+    if (runtime.composerOptions?.name !== 'conversation.input.right') {
+      console.error(`输入框读数注册到了 ${String(runtime.composerOptions?.name)}，应为 conversation.input.right`);
+      process.exit(1);
+    }
+    if (!composer.includes('dshc-credits') || !composer.includes('积分')) {
+      console.error('输入框读数没有渲染出「果办 · N积分」：快照里读不到剩余积分，或缺了这段模板');
+      process.exit(1);
+    }
+    const missingComposer = [...composer.matchAll(/class="([^"]*)"/gu)]
+      .flatMap((match) => match[1].split(/\s+/u))
+      // 演示用的那两行样式只属于预览页面，不算插件 CSS 的缺漏。
+      .filter((name) => name.startsWith('dshc-') && !name.startsWith('dshc-demo-') && !css.includes('.' + name));
+    if (missingComposer.length > 0) {
+      console.error(`输入框读数用的类名在 CSS 里没有规则：${[...new Set(missingComposer)].join(', ')}`);
+      process.exit(1);
+    }
     console.log(
-      `ok   preview-ui：${String(PREVIEW_TABS.length)} 个板块、${String(used.size)} 个类名、CSS ${String(css.length)} 字节`,
+      `ok   preview-ui：${String(PREVIEW_TABS.length)} 个板块、${String(used.size)} 个类名、` +
+        `输入框读数「果办 · N积分」已渲染、CSS ${String(css.length)} 字节`,
     );
+  } else if (process.argv.includes('--composer')) {
+    // 只验输入框旁那一行读数：先确认槽位真的注册了，再确认它渲染出了可点的内容。
+    const markup = runtime.composerMarkup({ reset: true });
+    if (runtime.errors.length > 0) {
+      console.error(`预览渲染报错：\n  ${runtime.errors.join('\n  ')}`);
+      process.exit(1);
+    }
+    if (markup.includes('dshc-credits') === false) {
+      console.error('输入框旁读数没有渲染出来：快照里读不到剩余积分，或组件门控把它藏掉了');
+      process.exit(1);
+    }
+    const demoCss = [
+      '.dshc-demo-row{display:inline-flex;align-items:center;gap:2px;margin-top:12px;' +
+        'padding:4px 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:12px}',
+      '.dshc-demo-model{display:flex;align-items:center;height:28px;padding:0 8px;font-size:13px;' +
+        'line-height:20px;color:var(--dsw-alias-label-primary)}',
+    ].join(String.fromCharCode(10));
+    const html = renderPreviewPage({
+      css: css + demoCss,
+      markup,
+      initialTheme: process.argv.includes('--light') ? 'light' : 'dark',
+    });
+    const htmlOut = process.argv.find((argument) => argument.startsWith('--html-out='));
+    if (htmlOut !== undefined) {
+      const target = htmlOut.slice('--html-out='.length);
+      await writeFile(resolve(target), html, 'utf8');
+      console.log(`已写出输入框读数预览：${target}`);
+      process.exit(0);
+    }
+    console.log('输入框读数渲染成功（未指定 --html-out，直接退出）');
   } else {
     const markup = renderOrExit({ tab: requestedTab });
     const html = renderPreviewPage({
