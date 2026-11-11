@@ -8,7 +8,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { filterEnabledModels, withModelGears } from '../src/host/runtime.ts';
+import { filterEnabledModels, withModelGears, withStudioCatalog } from '../src/host/runtime.ts';
 import { MODEL_GEARS } from '../src/constants.ts';
 import type { GatewayModel } from '../src/protocol/client.ts';
 
@@ -99,9 +99,32 @@ test('空目录不加档位：没有可落地的模型，档位只是一句空�
   assert.deepEqual(withModelGears([]), []);
 });
 
-test('上游全量照原样展示：内部部署（-test / -host）也在目录里，不按果办清单筛', () => {
-  // 用户明确要求不取交集：网关给多少就展示多少，由勾选表决定选择器里出现谁。
-  const full = [model('glm-5.3'), model('glm-5.3-flash'), model('kimi-k3-test-1009')];
-  const merged = withModelGears(full);
-  assert.deepEqual(ids(merged), ['auto', 'fast', 'balanced', 'extreme', 'glm-5.3', 'glm-5.3-flash', 'kimi-k3-test-1009']);
+test('目录以果办客户端清单为准：只留清单里也有的，顺序跟果办走', () => {
+  // 用户要求「以果办客户端展示的模型为准」，所以网关里的内部部署（-test / -host）不进选择器。
+  const studio = new Map(['glm-5.3', 'deepseek-v4.1-flash-1017'].map((id) => [id, { supportsReasoning: true }]));
+  const merged = withStudioCatalog(
+    [model('deepseek-v4.1-flash-1017'), model('kimi-k3-test-1009'), model('glm-5.3')],
+    studio,
+  );
+  assert.deepEqual(ids(merged), ['glm-5.3', 'deepseek-v4.1-flash-1017'], '果办顺序优先，test 变体不出现');
+});
+
+test('studio 没读到（客户端没在跑）→ 退回网关全量，不让选择器变空', () => {
+  const full = [model('a'), model('b')];
+  assert.equal(withStudioCatalog(full, new Map()), full);
+});
+
+test('studio 有内容但与网关一个都对不上 → 原样返回（宁可多显示）', () => {
+  const full = [model('a')];
+  assert.equal(withStudioCatalog(full, new Map([['ghost', { supportsReasoning: false }]])), full);
+});
+
+test('档位的落地查找走网关全量，不受展示清单筛选影响', () => {
+  // auto/快速/均衡 落到 deepseek-v4.1-flash（不在果办清单里），落地照样要成功。
+  const full = [model('deepseek-v4.1-flash'), model('glm-5.3')];
+  const display = withStudioCatalog(full, new Map([['glm-5.3', { supportsReasoning: true }]]));
+  const merged = withModelGears(full, display);
+  assert.deepEqual(ids(merged).slice(0, 4), ['auto', 'fast', 'balanced', 'extreme']);
+  assert.deepEqual(ids(merged).slice(4), ['glm-5.3'], '展示清单只有果办列出的那一个');
+  assert.equal(merged[0]?.contextWindow, 1_000_000, '档位预算取自网关里的具体模型，不是清单');
 });
