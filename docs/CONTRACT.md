@@ -188,7 +188,7 @@ export type FailureKind =
   | 'authentication'   // 401/403：凭据坏了，换号
   | 'hard-credit'      // 402/额度耗尽：换号 + 冷却
   | 'server'           // 5xx/网络：换号 + 短冷却
-  | 'soft-rate'        // 429：换号 + 15s 冷却
+  | 'soft-rate'        // 429：先等 1.5s/3s/6s 重试，仍失败才换号 + 15s 冷却
   | 'client'           // 400 请求本身不合法：**不换号**
   | 'model-unavailable'// 403/404 模型级：**不惩罚账号**
   | 'not-found';
@@ -206,7 +206,16 @@ export function classifyFailure(status: number, text: string): { kind: FailureKi
 
 必须处理的两个真实坑：
 - 果办限流会在 **HTTP 200 的 SSE 首帧里**回 `{"error":…}`；`ModelArts.81001` 也是流内错误。
+- 非流式请求的 429 响应体**也可能被包成 SSE**（`data:{...}`）：`classifyFailure` 先剥壳再解析，
+  否则错误气泡里会是一整段 `data:` JSON，业务码也提不出来。
 - `max_tokens > 131072` 同样是流内错误 → 所以客户端必须**发请求前钳制**（在 `disguise` 逻辑里做）。
+
+### `src/shim/server.ts`（限流重试）
+
+`soft-rate` 是唯一会**在进程内等待重试**的分类：果办 `ModelArts.81114` 是每分钟 token 配额，
+按窗口回补，所以 shim 在一轮候选全部限流后按 `SOFT_RATE_RETRY_DELAYS_MS`（1.5s / 3s / 6s）
+重跑换号循环（每轮重新取候选，冷却与排序会变）。重试用尽才回 429，并带 `Retry-After: 15`。
+等待函数可注入（`ShimOptions.sleep`），单测因此不真的睡。
 
 ### `src/protocol/client.ts`
 
