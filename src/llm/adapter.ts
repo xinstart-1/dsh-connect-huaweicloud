@@ -130,6 +130,16 @@ export function createHuaweiCloudAdapter(options: AdapterOptions): HuaweiCloudAd
 
   const adapter = new PiAiAdapter(config);
 
+  /**
+   * 选择器读的那条路（`llm.listModels`）由 pi-ai 实现，它只回
+   * `provider/id/name/inputModalities/description` —— **没有倍率位**。
+   * `registerModelDiscovery` 那条路会再被宿主白名单成固定字段，徽标同样到不了界面，
+   * 所以倍率只能在这里补：包一层 `listModels`，按目录把倍率做成徽标。
+   */
+  const baseListModels = adapter.listModels.bind(adapter);
+  adapter.listModels = (provider: string) =>
+    baseListModels(provider).then((models) => withCoefficientBadges(models, options.catalog()));
+
   return {
     adapter,
     invalidate: () => {
@@ -137,6 +147,37 @@ export function createHuaweiCloudAdapter(options: AdapterOptions): HuaweiCloudAd
       profiles = new Map([[PROVIDER, profileFor(PROVIDER)]]);
     },
   };
+}
+
+/**
+ * 把目录里的倍率补成选择器徽标。
+ *
+ * @param models - `adapter.listModels` 原样返回的条目（选择器就吃这一份）。
+ * @param catalog - 当前目录（`advertised()`，已带 `coefficient`）。
+ * @returns 补上徽标的条目；目录里没有或倍率缺失的原样返回。
+ */
+export function withCoefficientBadges(
+  models: readonly LlmModelInfo[],
+  catalog: readonly GatewayModel[],
+): LlmModelInfo[] {
+  if (models.length === 0) return [...models];
+  const byId = new Map(catalog.map((entry) => [entry.id, entry.coefficient]));
+  return models.map((info) => {
+    const badge = coefficientSwatch(byId.get(info.id));
+    return badge === undefined ? info : { ...info, badge };
+  });
+}
+
+/**
+ * 倍率 → 徽标：倍率就是选择器里唯一能挂的额外事实。
+ *
+ * 语气只用「便宜 / 更贵 / 无关」三种含义，不额外编造「限时」「新品」这类上游没说的标签；
+ * 倍率为 1（不打折也不加价）时不占位置。
+ */
+export function coefficientSwatch(coefficient: number | undefined): LlmModelBadge | undefined {
+  const text = coefficientLabel(coefficient);
+  if (text === undefined || coefficient === undefined || coefficient === 1) return undefined;
+  return { text, tone: coefficient < 1 ? 'info' : 'warning' };
 }
 
 /**

@@ -14,7 +14,7 @@
 export const PROVIDER = 'officeace';
 
 /** 插件版本号（卡片与日志显示）。与 `package.json` 的 `version` 一致，由 gate 校验。 */
-export const VERSION = '0.0.10';
+export const VERSION = '0.0.12';
 
 /** 设置页命名空间。 */
 export const SETTINGS_NS = 'officeace';
@@ -76,6 +76,9 @@ export const MAAS_PATH_PREFIX = '/v2';
 
 /** 本机控制面（额度/套餐）的已知端口，按顺序试。 */
 export const LOCAL_CONTROL_PORTS = [3004, 3003] as const;
+
+/** 本机控制面提供的模型消费倍率表。 */
+export const LOCAL_MODEL_RATES_PATH = '/api/subscription/model-token-rates';
 
 /** 桌面端用户目录名（`$HOME` 下）。 */
 export const OFFICE_CLAW_DIRNAME = '.office-claw';
@@ -155,6 +158,9 @@ export const CATALOG_TTL_MS = 10 * 60 * 1000;
 
 /** 额度读数缓存时长（卡片轮询不该每次都打本机控制面）。 */
 export const QUOTA_TTL_MS = 2 * 60 * 1000;
+
+/** 倍率是运营级事件，20 分钟足够，避免反复请求本机控制面。 */
+export const MODEL_RATES_TTL_MS = 20 * 60 * 1000;
 
 /** 图片请求预算，与 `dsh-llm-pi-ai` 的默认值一致。 */
 export const REQUEST_IMAGE_BUDGETS = {

@@ -210,6 +210,15 @@ export function classifyFailure(status: number, text: string): { kind: FailureKi
   否则错误气泡里会是一整段 `data:` JSON，业务码也提不出来。
 - `max_tokens > 131072` 同样是流内错误 → 所以客户端必须**发请求前钳制**（在 `disguise` 逻辑里做）。
 
+### 倍率徽标（`llm/adapter.ts`）
+
+选择器读的是 `ctx.llm.listModels()` → `PiAiAdapter.listModels`，它只回
+`provider/id/name/inputModalities`：**没有倍率位**。`registerModelDiscovery` 那条路会被宿主
+白名单成固定字段，徽标同样到不了界面。所以倍率只能在 adapter 层补：包装 `listModels`，
+按目录（已带 `coefficient`）把倍率做成 `LlmModelBadge`（`x0.18`；<1 用 `info`、>1 用 `warning`、
+等于 1 不挂）。同一个 `badge` 也是输入框左侧那个徽标位的唯一数据来源（占用该单槽位的插件
+都按 `props.model.badge` 画），所以补这一处等于同时修好「下拉行」与「徽标位」。
+
 ### `src/shim/server.ts`（限流重试）
 
 `soft-rate` 是唯一会**在进程内等待重试**的分类：果办 `ModelArts.81114` 是每分钟 token 配额，

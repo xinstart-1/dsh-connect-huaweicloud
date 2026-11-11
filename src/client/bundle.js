@@ -121,6 +121,10 @@
     '.dshc-model[data-enabled="false"] .dshc-model-name{font-weight:400;color:var(--dsw-alias-label-secondary)}',
     '.dshc-model-id{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
     '.dshc-model-state{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
+    /* 倍率小胶囊：和选择器里的徽标同一套读数（<1 蓝、>1 橙），一眼看出贵不贵。 */
+    '.dshc-rate{flex:none;padding:0 6px;border-radius:999px;background:var(--dsw-alias-bg-multi-select);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--dsw-alias-label-secondary)}',
+    '.dshc-rate[data-tone="info"]{color:var(--dsw-alias-link)}',
+    '.dshc-rate[data-tone="warning"]{color:var(--dsw-alias-state-warn-primary)}',
 
     /* 勾选框：原生控件，只统一尺寸与主色。 */
     '.dshc-check{flex:none;width:15px;height:15px;margin:0;accent-color:var(--dsw-alias-brand-primary);cursor:pointer}',
@@ -229,6 +233,7 @@
     modelsHint: '勾选要出现在 DSH 模型选择器里的模型（已勾选 {checked} / {total}），至少保留一个。',
     modelStateOn: '已启用',
     modelStateOff: '已停用',
+    modelRate: '倍率 {value}（来自本机客户端控制面）',
     modelsEmpty: '目录还是空的：模型只从果办上游 /models 取，先确认「账号」里有可用账号，再回「账号」板块点「重新读取状态」。',
     hostStale: 'DSH 里还跑着旧版宿主（v{version}），页面已是新版：勾选这类新动作会被它拒绝。完全退出 DSH（含托盘图标）再启动一次即可。',
 
@@ -317,6 +322,7 @@
     modelsHint: 'Checked models appear in the DSH model picker ({checked}/{total} checked); keep at least one.',
     modelStateOn: 'Enabled',
     modelStateOff: 'Disabled',
+    modelRate: 'rate {value} (from the local client control plane)',
     modelsEmpty: 'The catalog is still empty: models come only from the upstream /models call. Check that Accounts has a usable account, then press Reload status on the Accounts tab.',
     hostStale: 'DSH is still running an old host (v{version}) while the page is new, so new actions like checking models get rejected. Quit DSH completely (tray included) and start it again.',
 
@@ -925,6 +931,11 @@
           var modelRows = models.map(function (model) {
             var enabled = model.enabled !== false;
             var name = typeof model.name === 'string' && model.name !== '' ? model.name : model.id;
+            /* 倍率来自本机控制面（`coefficient`）；缺失就是没有读数，不显示 0 或「—」占位。 */
+            var coefficient = typeof model.coefficient === 'number' && isFinite(model.coefficient) && model.coefficient > 0
+              ? model.coefficient
+              : undefined;
+            var rateText = coefficient === undefined ? undefined : 'x' + String(Number(coefficient.toFixed(2)));
             return h('label', {
               key: model.id,
               className: 'dshc-model',
@@ -945,6 +956,13 @@
                 h('span', { className: 'dshc-model-name' }, name),
                 h('span', { className: 'dshc-model-id' }, model.id)
               ),
+              rateText === undefined
+                ? null
+                : h('span', {
+                    className: 'dshc-rate',
+                    'data-tone': coefficient < 1 ? 'info' : 'warning',
+                    title: format(t('modelRate'), { value: rateText })
+                  }, rateText),
               h('span', { className: 'dshc-model-state' }, enabled ? t('modelStateOn') : t('modelStateOff'))
             );
           });
