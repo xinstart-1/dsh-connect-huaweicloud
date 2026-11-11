@@ -30,6 +30,7 @@ import type {
 import type { Accounts } from './accounts.ts';
 import type { LoginManager } from './login.ts';
 import { pickAccount } from './pool.ts';
+import { FALLBACK_RATES } from './fallback-catalog.ts';
 import type { QuotaReader } from './quota.ts';
 import type { RatesReader } from './rates.ts';
 import type { StudioReader } from './studio.ts';
@@ -328,7 +329,9 @@ export function createRuntime(options: RuntimeOptions): Runtime {
           options.studio.read(),
           options.studio.readClientModels(),
         ]);
-        const decorated = withCoefficients(withStudioCapabilities(models, studio), rates);
+        // 倍率读不到（客户端没开）时用内置快照垫底：选择器里的 ` · 0.18x` 不该跟着消失。
+        const effectiveRates = rates.size > 0 ? rates : FALLBACK_RATES;
+        const decorated = withCoefficients(withStudioCapabilities(models, studio), effectiveRates);
         // 展示清单以果办客户端为准；档位的落地查找仍走网关全量（decorated）。
         setCatalog(withModelGears(decorated, withClientCatalog(decorated, clientModels)));
         return undefined;

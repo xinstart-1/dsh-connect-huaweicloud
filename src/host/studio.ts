@@ -17,6 +17,7 @@
 
 import { CLIENT_MODELS_PATH, LOCAL_CONTROL_PORTS, STUDIO_MODELS_PATH, STUDIO_MODELS_TTL_MS } from '../constants.ts';
 import type { LocalSession } from '../credentials/dpapi.ts';
+import { FALLBACK_CLIENT_MODELS, FALLBACK_STUDIO } from './fallback-catalog.ts';
 import { requestLocalJson } from './local-control.ts';
 
 /** 果办目录里一条模型的能力读数。 */
@@ -142,11 +143,13 @@ export function createStudioReader(deps: {
 }): StudioReader {
   const now = deps.now ?? ((): number => Date.now());
   const ask = deps.requestLocalJson ?? requestLocalJson;
-  let cache: ReadonlyMap<string, StudioModel> = new Map();
+  // 缓存的初值是**内置快照**（WorkBuddy 形态）：客户端没在运行时，读数就是快照，
+  // 选择器依然是干净的 12 条而不是网关的 29 条裸 id。客户端一开，实时读取覆盖快照。
+  let cache: ReadonlyMap<string, StudioModel> = FALLBACK_STUDIO;
   let readAtMs = 0;
   let inflight: Promise<ReadonlyMap<string, StudioModel>> | undefined;
 
-  let clientCache: readonly ClientModel[] = [];
+  let clientCache: readonly ClientModel[] = FALLBACK_CLIENT_MODELS;
   let clientReadAtMs = 0;
   let clientInflight: Promise<readonly ClientModel[]> | undefined;
 

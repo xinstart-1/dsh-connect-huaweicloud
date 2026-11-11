@@ -21,7 +21,7 @@ import {
   toLlmModelInfos,
   withCatalogDetails,
 } from '../src/llm/adapter.ts';
-import { parseClientModels, parseContextLength, parseStudioModels } from '../src/host/studio.ts';
+import { createStudioReader, parseClientModels, parseContextLength, parseStudioModels } from '../src/host/studio.ts';
 import { withStudioCapabilities } from '../src/host/runtime.ts';
 import type { GatewayModel } from '../src/protocol/client.ts';
 import type { LlmModelInfo } from '@deepseek-ai/dsh-llm';
@@ -177,6 +177,40 @@ test('GEAR_BY_LEVEL 只负责元数据层：删掉 xhigh / max，其余档位有
   // minimal / low 在元数据层删不掉，只能落到关思考；菜单层会把它们整个换掉。
   assert.equal(GEAR_BY_LEVEL.minimal, 'off');
   assert.equal(GEAR_BY_LEVEL.low, 'off');
+});
+
+test('客户端没开（端口全拒）→ 读数退回内置快照，选择器依然是干净清单', async () => {
+  // WorkBuddy 形态：插件不依赖果办客户端开着才能用。快照是 2026-11-11 从真控制面抓的。
+  const reader = createStudioReader({
+    readSession: async () => ({ value: 'v', expiresAtSec: Math.floor(Date.now() / 1000) + 3600 }),
+    warn: () => {},
+    requestLocalJson: async () => undefined, // 模拟 ECONNREFUSED：两个端口都拒绝。
+  });
+
+  const list = await reader.readClientModels();
+  assert.equal(list.length, 12, '快照 12 条：四档 + 8 个模型');
+  assert.deepEqual(
+    list.map((entry) => entry.id).slice(0, 4),
+    ['auto', 'fast', 'balanced', 'extreme'],
+  );
+  assert.equal(list[10]?.displayName, 'DeepSeek-V4.1-Flash', '展示名在快照里，裸 id 不出现');
+
+  const caps = await reader.read();
+  assert.equal(caps.get('glm-5.3')?.contextWindow, 1_048_576, '上下文窗口来自快照');
+  assert.equal(caps.get('glm-5.3')?.supportsReasoning, true);
+  // 快照只编真有读数的字段；广场没给过的不冒充。
+  assert.equal(caps.get('glm-5.3-flash')?.contextWindow, undefined);
+});
+
+test('客户端开着 → 实时清单覆盖快照', async () => {
+  const reader = createStudioReader({
+    readSession: async () => ({ value: 'v', expiresAtSec: Math.floor(Date.now() / 1000) + 3600 }),
+    warn: () => {},
+    requestLocalJson: async (_port, path) =>
+      path === '/api/maas-models' ? { list: [{ model: 'only-model', displayName: 'Only', enabled: true }] } : { models: [] },
+  });
+  const list = await reader.readClientModels();
+  assert.deepEqual(list.map((entry) => entry.id), ['only-model'], '实时数据优先于快照');
 });
 
 test('parseContextLength 认 K/M 与纯数字，认不出返回 undefined', () => {
