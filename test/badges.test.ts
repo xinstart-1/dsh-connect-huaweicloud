@@ -2,7 +2,8 @@
  * 选择器/卡片上的名字与说明：倍率并进名字，上下文窗口与推理能力来自果办目录。
  *
  * 钉住三件事：
- * 1. 名字格式就是 `id ·0.18x`（用户指定的形状，用户改主意时只改一处）；
+ * 1. 名字格式就是 `displayName · 0.18x`（用户指定的形状，用户改主意时只改一处）：展示名优先用
+ *    果办目录的人类可读名，`·` 两侧各留一个空格；
  * 2. 倍率缺失时名字保持原名，不出现 `·undefinedx` 这种脏串；
  * 3. 上下文窗口的读数只来自果办目录，不用本地常量冒充。
  */
@@ -34,10 +35,20 @@ function entry(id: string, extra: Partial<GatewayModel> = {}): GatewayModel {
   };
 }
 
-test('名字并上倍率：`id ·0.18x`', () => {
-  assert.equal(catalogName(entry('deepseek-v4.1-flash', { coefficient: 0.18 })), 'deepseek-v4.1-flash ·0.18x');
-  assert.equal(catalogName(entry('glm-5.3', { coefficient: 0.7 })), 'glm-5.3 ·0.7x');
-  assert.equal(catalogName(entry('kimi-k3', { coefficient: 2.38 })), 'kimi-k3 ·2.38x');
+test('名字并上倍率：`id · 0.18x`（`·` 两侧各一个空格）', () => {
+  assert.equal(catalogName(entry('deepseek-v4.1-flash', { coefficient: 0.18 })), 'deepseek-v4.1-flash · 0.18x');
+  assert.equal(catalogName(entry('glm-5.3', { coefficient: 0.7 })), 'glm-5.3 · 0.7x');
+  assert.equal(catalogName(entry('kimi-k3', { coefficient: 2.38 })), 'kimi-k3 · 2.38x');
+});
+
+test('名字优先用果办展示名，没有才退回上游 id', () => {
+  const named = entry('deepseek-v4.1-flash-1017', {
+    displayName: 'DeepSeek-V4.1-Flash-1017',
+    coefficient: 0.18,
+  });
+  assert.equal(catalogName(named), 'DeepSeek-V4.1-Flash-1017 · 0.18x');
+  // 展示名是空串/纯空格等于没给，不能印出一行的空白名字。
+  assert.equal(catalogName(entry('glm-5.3', { displayName: '  ' })), 'glm-5.3');
 });
 
 test('倍率缺失或非法时名字不带尾巴', () => {
@@ -75,7 +86,7 @@ test('选择器条目补名字、说明与模态，且不重建掉原有字段',
       supportsImages: true,
     }),
   ]);
-  assert.equal(decorated?.name, 'glm-5.3 ·0.79x');
+  assert.equal(decorated?.name, 'glm-5.3 · 0.79x');
   assert.equal(decorated?.description, '上下文 1M · 深度思考');
   assert.deepEqual(decorated?.inputModalities, ['text', 'image']);
   assert.equal(decorated?.badge, undefined, '不再用徽标：倍率已经在名字里');
@@ -131,6 +142,6 @@ test('toLlmModelInfos 与 listModels 包装用同一套说法', () => {
   const [info] = toLlmModelInfos([
     entry('glm-5.3', { coefficient: 0.79, contextWindow: 1_048_576, contextFromStudio: true, supportsReasoning: true }),
   ]);
-  assert.equal(info?.name, 'glm-5.3 ·0.79x');
+  assert.equal(info?.name, 'glm-5.3 · 0.79x');
   assert.equal(info?.description, '上下文 1M · 深度思考');
 });

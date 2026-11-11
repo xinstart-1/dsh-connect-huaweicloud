@@ -15,6 +15,7 @@
 
 import type { DesktopProbe } from '../credentials/probe.ts';
 import type { Vault } from '../credentials/vault.ts';
+import { MODEL_GEARS } from '../constants.ts';
 import type { GatewayModel } from '../protocol/client.ts';
 import type { PluginState } from '../state.ts';
 import type {
@@ -140,6 +141,43 @@ export function withCoefficients(models: readonly GatewayModel[], rates: Readonl
 }
 
 /**
+ * 把果办的四个档位（Auto / 快速 / 均衡 / 极致）并进目录，排在最前。
+ *
+ * 档位在果办那边就是**模型选择**，不是思考强度滑条：选了「极致」就是「用哪个模型 +
+ * 开多强的思考」一起定。所以这里把它们做成真实的目录条目让 DSH 选择器列出来，请求里
+ * 发的 `model` 就是档位名，由 shim 在发往上游前翻成具体模型 + 思考参数（见
+ * `protocol/client.ts` 的 `applyModelGear`）。
+ *
+ * 三条细节：
+ * - 档位不挂倍率：倍率是具体模型的价钱，档位是策略，标上去会随上游换模型而说谎。
+ * - 档位的上下文窗口 / 输出上限 / 图片能力取它落到的那个具体模型，否则 DSH 侧预算对不上。
+ * - 具体模型不在目录里（上游还没拉到、或已下架）时退回目录第一条；一条都没有就不加档位
+ *   —— 没有可落地的模型，档位只是一句空话。
+ *
+ * @param models - 上游目录（已补过倍率与果办能力读数）。
+ * @returns 档位 + 原目录；输入为空时原样返回。
+ */
+export function withModelGears(models: readonly GatewayModel[]): readonly GatewayModel[] {
+  if (models.length === 0) return models;
+  const byId = new Map(models.map((entry) => [entry.id.trim(), entry]));
+  const gears: GatewayModel[] = [];
+  for (const gear of MODEL_GEARS) {
+    const concrete = byId.get(gear.concrete.trim()) ?? models[0];
+    if (concrete === undefined) continue;
+    gears.push({
+      id: gear.id,
+      name: gear.label,
+      contextWindow: concrete.contextWindow,
+      maxTokens: concrete.maxTokens,
+      supportsImages: concrete.supportsImages,
+      // 档位已经把思考开关定死了，不再给 DSH 一个会互相打架的强度选择器。
+      supportsReasoning: false,
+    });
+  }
+  return gears.length === 0 ? models : [...gears, ...models];
+}
+
+/**
  * 把果办目录里的能力读数（展示名 / 上下文窗口 / 是否支持深度思考）贴到网关上拉到的模型上。
  *
  * 网关只给 id，所以这三项只能来自控制面；控制面没有的 id 保持网关原值（不猜）。
@@ -249,7 +287,7 @@ export function createRuntime(options: RuntimeOptions): Runtime {
         const models = await options.listModels(gateway);
         // 两路控制面读数并行取：倍率（计费）与能力（上下文窗口 / 推理），互不依赖。
         const [rates, studio] = await Promise.all([options.rates.read(), options.studio.read()]);
-        setCatalog(withCoefficients(withStudioCapabilities(models, studio), rates));
+        setCatalog(withModelGears(withCoefficients(withStudioCapabilities(models, studio), rates)));
         return undefined;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);

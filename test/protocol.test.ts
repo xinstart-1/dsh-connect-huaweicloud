@@ -320,3 +320,45 @@ describe('思考档位下发', () => {
     assert.equal(out['reasoning_effort'], undefined);
   });
 });
+
+describe('档位模型落地（model 就是档位名）', () => {
+  const text = (body: Record<string, unknown>): Record<string, unknown> =>
+    clampRequestBody(body, {
+      id: 'auto',
+      name: 'Auto',
+      contextWindow: 1_048_576,
+      maxTokens: 131_072,
+      supportsImages: false,
+    }) as Record<string, unknown>;
+
+  test('四档各自落到具体模型，并带上自己的思考参数', () => {
+    assert.equal(text({ model: 'auto', messages: [] })['model'], 'deepseek-v4.1-flash');
+    assert.deepEqual(text({ model: 'auto', messages: [] })['thinking'], { type: 'enabled' });
+    assert.equal(text({ model: 'auto', messages: [] })['reasoning_effort'], undefined, 'auto 不写死强度');
+
+    assert.equal(text({ model: 'fast', messages: [] })['model'], 'deepseek-v4.1-flash');
+    assert.deepEqual(text({ model: 'fast', messages: [] })['thinking'], { type: 'disabled' });
+
+    assert.equal(text({ model: 'balanced', messages: [] })['model'], 'deepseek-v4.1-flash');
+    assert.equal(text({ model: 'balanced', messages: [] })['reasoning_effort'], 'medium');
+
+    assert.equal(text({ model: 'extreme', messages: [] })['model'], 'glm-5.3');
+    assert.equal(text({ model: 'extreme', messages: [] })['reasoning_effort'], 'high');
+  });
+
+  test('档位压过请求里已有的 reasoning_effort（档位与强度滑条互斥）', () => {
+    const out = text({ model: 'fast', reasoning_effort: 'high', messages: [] });
+    assert.deepEqual(out['thinking'], { type: 'disabled' });
+    assert.equal(out['reasoning_effort'], undefined);
+
+    const second = text({ model: 'neutral', reasoning_effort: 'high', messages: [] });
+    assert.equal(second['model'], 'neutral', '不是档位名就原样保留 model');
+    assert.equal(second['reasoning_effort'], 'high', '普通模型仍走原来的档位翻译');
+  });
+
+  test('具体模型 id 不会被误当成档位', () => {
+    const out = text({ model: 'deepseek-v4.1-flash', messages: [] });
+    assert.equal(out['model'], 'deepseek-v4.1-flash');
+    assert.equal(out['thinking'], undefined);
+  });
+});

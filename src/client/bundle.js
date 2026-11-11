@@ -1,8 +1,9 @@
 /**
- * 浏览器半侧：果办 OfficeAce 的设置页。
+ * 浏览器半侧：果办 OfficeAce 的设置页 + 输入框旁的积分读数。
  *
  * 职责：经宿主的两条路由读状态、发白名单动作，把账号池、登录相位与桌面端探测结果
- * 画出来；本文件不直接访问华为云，也不接触任何令牌。
+ * 画出来；另外在输入框右侧、模型选择器前面挂一个 `果办 · N积分` 的常驻读数。
+ * 本文件不直接访问华为云，也不接触任何令牌。
  * 依赖：`ctx.slots`（回调晚执行）、`ctx.locale`（文案注册与绑定）、宿主提供的 `react`。
  * 不变量：只请求 STATUS_PATH 与 ACTION_PATH；轮询与登录探测都可取消；字段名以
  * `src/types.ts` 的 `StatusSnapshot` 为准，写错不会报错、只会静默显示空白。
@@ -153,7 +154,14 @@
 
     /* 说明与链接（登录链接、旧宿主提示）。 */
     '.dshc-warn{margin:0;font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary)}',
-    '.dshc-link{color:var(--dsw-alias-link);word-break:break-all;font-size:12px}'
+    '.dshc-link{color:var(--dsw-alias-link);word-break:break-all;font-size:12px}',
+
+    /* 输入框右侧的积分读数：贴着模型选择器，尺寸与它一致，只当读数不当按钮。
+       右侧留 4px，别和模型选择器粘成一坨——宿主自己在那两个槽之间还有间距。 */
+    '.dshc-credits{display:inline-flex;align-items:center;min-width:0;margin-right:4px}',
+    '.dshc-credits-btn{appearance:none;display:inline-flex;align-items:center;align-self:center;height:28px;min-width:0;max-width:220px;padding:0 6px;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;font-weight:400;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}',
+    '.dshc-credits-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}',
+    '.dshc-credits-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}'
   ].join('');
 
 
@@ -244,7 +252,10 @@
 
     quotaUnknown: '—',
     quotaValue: '{remaining} / {total}',
-    quotaOnlyRemaining: '剩 {remaining}'
+    quotaOnlyRemaining: '剩 {remaining}',
+
+    creditsPill: '果办 · {total}积分',
+    creditsPillTitle: '果办剩余积分（本机客户端读数；点开设置页的「果办」可见明细）'
   };
 
   var en = {
@@ -334,7 +345,10 @@
 
     quotaUnknown: '—',
     quotaValue: '{remaining} / {total}',
-    quotaOnlyRemaining: 'remaining {remaining}'
+    quotaOnlyRemaining: 'remaining {remaining}',
+
+    creditsPill: 'OfficeAce · {total} pts',
+    creditsPillTitle: 'Remaining OfficeAce points (read from the local client; open the OfficeAce settings page for details)'
   };
 
   var loader = globalThis.__ModuleLoader__;
@@ -1200,6 +1214,105 @@
         );
       }
 
+      /**
+       * 输入框右侧、模型选择器紧前面的积分读数（`conversation.input.right`）。
+       *
+       * 为什么是 `input.right` 而不是 `input.left`：宿主把 `input.right` 渲染在模型选择器
+       * **紧前面**，读数回答的正是「这次对话花的是哪份积分」，贴着模型才读得顺；
+       * `input.left` 贴着权限控件，会把读数和用户要点的下拉挤在一起。
+       *
+       * 数字取「本轮实际在用的账号」（`activeId`，池换号后跟着变），没有再退手动选定的；
+       * 两者都没有读数时整块不渲染 —— 读不到就不显示，不印 `0`（会被读成额度用完）。
+       */
+      var CREDITS_POLL_MS = 60000;
+
+      /** 状态里当前生效账号的剩余积分；读不到返回 `undefined`。 */
+      function creditsOf(view) {
+        if (view === undefined || view === null) return undefined;
+        var accounts = accountsOf(view);
+        var preferred = view.activeId !== undefined ? view.activeId : view.selectedId;
+        var chosen;
+        accounts.forEach(function (account) {
+          if (chosen !== undefined) return;
+          if (account !== null && typeof account === 'object' && account.id === preferred) chosen = account;
+        });
+        if (chosen === undefined) {
+          // 池还没挑人（或快照来自旧宿主）时退回第一条读得到额度的账号。
+          accounts.forEach(function (account) {
+            if (chosen !== undefined) return;
+            if (account === null || typeof account !== 'object') return;
+            if (account.quota !== undefined && account.quota !== null && typeof account.quota.remaining === 'number') {
+              chosen = account;
+            }
+          });
+        }
+        var quota = chosen === undefined ? undefined : chosen.quota;
+        if (quota === undefined || quota === null) return undefined;
+        if (typeof quota.remaining !== 'number' || !isFinite(quota.remaining)) return undefined;
+        return quota.remaining;
+      }
+
+      /**
+       * 自己带一条轮询：设置页与这里各管各的定时器。
+       *
+       * 共用 `startTicker`/`stopTicker` 会出真 bug —— 设置页一卸载就把常驻的读数停掉，
+       * 而读数恰好在设置页关掉之后才最常被看见。
+       */
+      function useCreditsReading() {
+        var state = React.useState(snapshot);
+        var setCurrent = state[1];
+        React.useEffect(function () {
+          var cancelled = false;
+          var timer;
+          function tick() {
+            if (cancelled) return;
+            void loadStatus().then(function () {
+              if (cancelled) return;
+              setCurrent(snapshot);
+              timer = setTimeout(tick, CREDITS_POLL_MS);
+            });
+          }
+          tick();
+          return function () {
+            cancelled = true;
+            if (timer !== undefined) clearTimeout(timer);
+          };
+        }, []);
+        return state[0];
+      }
+
+      function ComposerCredits(props) {
+        var t = props.t;
+        var view = useCreditsReading();
+        var credits = creditsOf(view);
+        if (credits === undefined) return null;
+        return h('div', { className: 'dshc-credits', 'data-officeace-credits': true },
+          h('span', { className: 'dshc-credits-btn', title: t('creditsPillTitle') },
+            format(t('creditsPill'), { total: numberText(credits) })
+          )
+        );
+      }
+
+      /**
+       * 读数的门控：只在当前模型来自果办时整块渲染。
+       *
+       * 宿主没给 `modelSelection` 投影时照常显示 —— 「我不知道」不该等于「藏起来」。
+       */
+      function ComposerCreditsGate(props) {
+        var next;
+        try {
+          var projection = typeof props.useProjection === 'function' ? props.useProjection('modelSelection') : undefined;
+          if (projection !== undefined && projection !== null) {
+            next = projection.next === undefined || projection.next === null ? projection.lastUsed : projection.next;
+          }
+        } catch (error) {
+          next = undefined;
+        }
+        var provider = next === undefined || next === null ? undefined : next.provider;
+        if (provider !== undefined && provider !== PROVIDER_ID) return null;
+        return h(ComposerCredits, props);
+      }
+
       /** 侧栏图标：一个极简的方框 + 圆点，跟随主题文字色。 */
       function SectionIcon(props) {
         var size = props !== undefined && typeof props.size === 'number' ? props.size : 16;
@@ -1285,6 +1398,22 @@
               locale: namespace
             },
             SectionIcon
+          );
+        });
+
+        // 输入框右侧、模型选择器紧前方的积分读数（`果办 · 4,127积分`）。
+        injectSlot('conversation.input.right', function () {
+          return ctx.slots.register(
+            {
+              name: 'conversation.input.right',
+              id: BUNDLE_NAME + '-credits',
+              order: 4,
+              locale: namespace,
+              inject: function () {
+                return { t: t };
+              }
+            },
+            ComposerCreditsGate
           );
         });
 

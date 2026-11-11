@@ -13,7 +13,7 @@ import { PiAiAdapter, type PiAiAdapterOptions, type ResolvedPiAiProviderProfile 
 import { resolveRetryPolicy, type LlmModelInfo } from '@deepseek-ai/dsh-llm';
 import { createProvider, type Model, type Provider } from '@earendil-works/pi-ai';
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
-import { DISPLAY_NAME, PROVIDER, REQUEST_IMAGE_BUDGETS, STREAM_IDLE_TIMEOUT_MS } from '../constants.ts';
+import { DISPLAY_NAME, PROVIDER, REQUEST_IMAGE_BUDGETS, STREAM_IDLE_TIMEOUT_MS, gearOf } from '../constants.ts';
 import { INERT_AUTH } from './inert-auth.ts';
 import type { GatewayModel } from '../protocol/client.ts';
 
@@ -168,18 +168,28 @@ export function createHuaweiCloudAdapter(options: AdapterOptions): HuaweiCloudAd
 }
 
 /**
- * 选择器那行的名字：`deepseek-v4.1-flash ·0.18x`。
+ * 选择器那行的名字：`DeepSeek-V4.1-Flash · 0.18x`。
  *
  * 选择器一行只有一个名字字段，倍率不并进名字就永远不出现；徽标位太小也太抢眼，
- * 用户明确要求放名字里，所以这里统一成「名字 + 空格 + `·` + 倍率 + `x`」。
+ * 用户明确要求放名字里，所以这里统一成「名字 + 空格 + `·` + 空格 + 倍率 + `x`」。
+ *
+ * 名字优先用果办目录的展示名：`deepseek-v4.1-flash-1017` 这种上游 id 是给机器看的，
+ * 果办自己的界面写 `DeepSeek-V4.1-Flash-1017`；两边显示同一句话，用户才不用脑内翻译。
  *
  * @param model - 目录条目。
  * @returns 带倍率的名字；没有倍率时就是原名。
  */
 export function catalogName(model: GatewayModel): string {
-  const base = model.name !== '' ? model.name : model.id;
+  const base = modelDisplayName(model);
   const rate = coefficientInline(model.coefficient);
-  return rate === undefined ? base : `${base} ·${rate}`;
+  return rate === undefined ? base : `${base} · ${rate}`;
+}
+
+/** 展示名：果办目录给的人类可读名优先，其次网关的 `name`，最后退回 id。 */
+export function modelDisplayName(model: GatewayModel): string {
+  const studioName = model.displayName?.trim();
+  if (studioName !== undefined && studioName !== '') return studioName;
+  return model.name !== '' ? model.name : model.id;
 }
 
 /** 倍率写成 `0.18x`（两位小数、去掉多余的 0）；缺失或非法返回 `undefined`。 */
@@ -223,10 +233,15 @@ export function withCatalogDetails(
  * 只有**果办目录真给了读数**才写上下文窗口：兜底值（1M）是我们自己填的预算，
  * 印出来就成了假的「上游说 1M」。推理能力同理，只信 `isReasoning`。
  *
+ * 四个档位（Auto / 快速 / 均衡 / 极致）写它们自己的说明：档位没有「上下文」「深度思考」
+ * 这两项读数，讲清「这一档会怎么思考」才有用。
+ *
  * @param model - 目录条目。
- * @returns 说明文本；两项都没有读数时返回 `undefined`，让宿主省略这一行。
+ * @returns 说明文本；都没有时返回 `undefined`，让宿主省略这一行。
  */
 export function modelDescription(model: GatewayModel): string | undefined {
+  const gear = gearOf(model.id);
+  if (gear !== undefined) return gear.note;
   const parts: string[] = [];
   if (model.contextFromStudio === true) parts.push(`上下文 ${formatContextWindow(model.contextWindow)}`);
   if (model.supportsReasoning === true) parts.push('深度思考');

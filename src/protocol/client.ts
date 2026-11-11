@@ -10,7 +10,7 @@
  * @module dsh-connect-huaweicloud/protocol/client
  */
 
-import { CONTEXT_WINDOW, MAX_OUTPUT_TOKENS, MAAS_PATH_PREFIX, REQUEST_TIMEOUT_MS } from '../constants.ts';
+import { CONTEXT_WINDOW, MAX_OUTPUT_TOKENS, MAAS_PATH_PREFIX, REQUEST_TIMEOUT_MS, gearOf } from '../constants.ts';
 import type { GatewayCredential } from '../types.ts';
 import { huaweiBasicAuth } from '../auth/sign.ts';
 import { UpstreamError, classifyFailure } from './errors.ts';
@@ -162,8 +162,41 @@ export function clampRequestBody(body: unknown, model: GatewayModel): unknown {
   if (Array.isArray(messages)) {
     out['messages'] = messages.map((message) => rewriteMessage(message, model.supportsImages));
   }
+  // 档位模型先翻成具体模型，再按档位把思考参数写死；具体模型仍走思考档位翻译。
+  if (applyModelGear(out)) return out;
   applyThinkingGear(out);
   return out;
+}
+
+/**
+ * 档位模型 → 具体模型 + 思考参数（就地改写请求体）。
+ *
+ * 果办选择器里的 Auto / 快速 / 均衡 / 极致是**模型**：用户选了它就等于同时定了
+ * 「用哪个模型」和「开多强的思考」。DSH 只认 `model` 一个字段，所以档位以模型 id 的
+ * 形式发出来，真正发给上游之前在这里落地。
+ *
+ * 思考参数是档位定义的一部分，因此覆盖请求里已有的 `reasoning_effort` ——
+ * 档位与强度滑条本就互斥，两边同时说话只会得到谁都解释不清的行为。
+ *
+ * @param out - 就地修改的请求体。
+ * @returns 命中了档位返回 `true`（思考参数已写死），否则 `false`（交给普通档位翻译）。
+ */
+export function applyModelGear(out: Record<string, unknown>): boolean {
+  const requested = out['model'];
+  if (typeof requested !== 'string') return false;
+  const gear = gearOf(requested);
+  if (gear === undefined) return false;
+
+  out['model'] = gear.concrete;
+  if (gear.thinking) {
+    out['thinking'] = { type: 'enabled' };
+    if (gear.reasoningEffort === undefined) delete out['reasoning_effort'];
+    else out['reasoning_effort'] = gear.reasoningEffort;
+  } else {
+    out['thinking'] = { type: 'disabled' };
+    delete out['reasoning_effort'];
+  }
+  return true;
 }
 
 /**

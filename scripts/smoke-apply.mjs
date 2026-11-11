@@ -28,6 +28,9 @@ process.env.DSH_HOME = tempHome;
 /** 上游 `/models` 的桩：目录只能来自这里，本地不再有兜底表。 */
 const UPSTREAM_MODELS = ['glm-5.3', 'deepseek-v4.1-flash'];
 
+/** 果办四个档位：在目录最前面，选择器里先看到它们，再看到具体模型。 */
+const GEAR_IDS = ['auto', 'fast', 'balanced', 'extreme'];
+
 /** 造一个只带模型网关凭据的导入账号；没有它刷新动作没有凭据可发。 */
 const seededAccountId = 'acc_0123456789abcdef';
 const vaultDir = join(tempHome, '.huaweicloud-connect', 'officeace-vault');
@@ -195,8 +198,11 @@ if (problems.length === 0 && actionRoute !== undefined && statusRoute !== undefi
   }
   const refreshed = Array.isArray(refreshReply.status?.models) ? refreshReply.status.models : [];
   const refreshedIds = refreshed.map((entry) => entry.id);
-  if (refreshedIds.join(',') !== UPSTREAM_MODELS.join(',')) {
-    problems.push(`刷新后的目录应与上游桩逐条一致，实际 ${JSON.stringify(refreshedIds)}`);
+  if (refreshedIds.slice(0, 4).join(',') !== GEAR_IDS.join(',')) {
+    problems.push(`刷新后的目录应以四个档位开头，实际 ${JSON.stringify(refreshedIds)}`);
+  }
+  if (refreshedIds.slice(4).join(',') !== UPSTREAM_MODELS.join(',')) {
+    problems.push(`档位之后的目录应与上游桩逐条一致，实际 ${JSON.stringify(refreshedIds)}`);
   }
 
   // ── 2. 取消勾选一个模型：动作必须成功，并且广播一次 adapter 更新 ──────────
@@ -249,8 +255,11 @@ if (problems.length === 0 && actionRoute !== undefined && statusRoute !== undefi
     problems.push('模型发现没有返回数组');
   } else if (found.some((entry) => entry.id === 'glm-5.3')) {
     problems.push('模型发现把取消勾选的 glm-5.3 也返回了，选择器里会照旧出现它');
-  } else if (found.length === 0) {
-    problems.push('模型发现返回空目录，选择器会整组消失');
+  } else if (!GEAR_IDS.every((id) => found.some((entry) => entry.id === id))) {
+    problems.push(`模型发现里缺档位：${JSON.stringify(found.map((entry) => entry.id))}`);
+  } else {
+    const gear = found.find((entry) => entry.id === 'auto');
+    if (gear?.name !== 'Auto') problems.push(`档位名字应是果办原文 Auto，实际 ${String(gear?.name)}`);
   }
 }
 

@@ -14,7 +14,7 @@
 export const PROVIDER = 'officeace';
 
 /** 插件版本号（卡片与日志显示）。与 `package.json` 的 `version` 一致，由 gate 校验。 */
-export const VERSION = '0.0.13';
+export const VERSION = '0.0.14';
 
 /** 设置页命名空间。 */
 export const SETTINGS_NS = 'officeace';
@@ -150,6 +150,45 @@ export const MAX_OUTPUT_TOKENS = 131_072;
  * 的字段，就按这个数报给 DSH（`pi-ai` 的 Model 必须有值）；界面不拿它当上游读数展示。
  */
 export const CONTEXT_WINDOW = 1_000_000;
+
+/**
+ * 果办的四个「档位模型」：Auto / 快速 / 均衡 / 极致。
+ *
+ * 果办把档位当成**模型选择**摆在选择器最前面，落到网关上再翻成具体模型 + 思考参数
+ * （来源：桌面端 `@openjiuwen/relay-shared` 的 `MODEL_GEAR_*` 表）。这里原样照抄，
+ * 包括「档位 → 具体模型池」与「档位 → 思考参数」两段：池内取首个即主选。
+ *
+ * 为什么不在插件里另发明一套强度值：档位的语义（关思考 / 开思考 + medium / high）
+ * 是上游的产品事实，改它等于让同一句话在两个界面上有不同含义。
+ */
+export interface ModelGear {
+  /** 档位关键字，同时也是发给我们的模型 id（如 `fast`）。 */
+  readonly id: string;
+  /** 选择器里显示的名字（果办原文）。 */
+  readonly label: string;
+  /** 档位落到网关上的具体模型 id（池首）。 */
+  readonly concrete: string;
+  /** 是否开思考；`fast` 关、其余开。 */
+  readonly thinking: boolean;
+  /** 开思考时的强度；`auto` 不指定。 */
+  readonly reasoningEffort?: 'medium' | 'high';
+  /** 选择器里那行说明：一句话讲清这一档和别的档差在哪。 */
+  readonly note: string;
+}
+
+/** 四个档位，顺序与果办选择器一致（Auto 居首）。 */
+export const MODEL_GEARS: readonly ModelGear[] = [
+  { id: 'auto', label: 'Auto', concrete: 'deepseek-v4.1-flash', thinking: true, note: '自动选模型 · 思考交给上游' },
+  { id: 'fast', label: '快速', concrete: 'deepseek-v4.1-flash', thinking: false, note: '关思考 · 先出字' },
+  { id: 'balanced', label: '均衡', concrete: 'deepseek-v4.1-flash', thinking: true, reasoningEffort: 'medium', note: '开思考 · 中强度' },
+  { id: 'extreme', label: '极致', concrete: 'glm-5.3', thinking: true, reasoningEffort: 'high', note: '开思考 · 高强度' },
+];
+
+/** 档位关键字 → 档位定义；非档位返回 undefined。 */
+export function gearOf(id: string): ModelGear | undefined {
+  const key = id.trim().toLowerCase();
+  return MODEL_GEARS.find((gear) => gear.id === key);
+}
 
 /** 提前多久续期 STS（权限约 1 小时，留足余量）。 */
 export const REFRESH_LEAD_MS = 10 * 60 * 1000;

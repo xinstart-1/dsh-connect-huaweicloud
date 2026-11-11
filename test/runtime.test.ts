@@ -8,7 +8,8 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { filterEnabledModels } from '../src/host/runtime.ts';
+import { filterEnabledModels, withModelGears } from '../src/host/runtime.ts';
+import { MODEL_GEARS } from '../src/constants.ts';
 import type { GatewayModel } from '../src/protocol/client.ts';
 
 /** 造一条目录条目，只填顺序与过滤断言用得到的字段。 */
@@ -53,4 +54,47 @@ test('只过滤不重建：留下的条目是同一批对象（上游新字段�
   const kept = filterEnabledModels(CATALOG, ['b']);
   assert.equal(kept.length, CATALOG.length - 1);
   for (const entry of kept) assert.ok(CATALOG.includes(entry));
+});
+
+
+test('档位并进目录且排在最前：Auto / 快速 / 均衡 / 极致 四条', () => {
+  const merged = withModelGears([model('deepseek-v4.1-flash'), model('glm-5.3'), model('kimi-k3')]);
+  assert.deepEqual(ids(merged).slice(0, 4), ['auto', 'fast', 'balanced', 'extreme']);
+  assert.deepEqual(ids(merged).slice(4), ['deepseek-v4.1-flash', 'glm-5.3', 'kimi-k3'], '原目录顺序不变');
+  assert.equal(merged.length, 7);
+});
+
+test('档位的名字用果办原文（Auto / 快速 / 均衡 / 极致），不挂倍率', () => {
+  const merged = withModelGears([model('deepseek-v4.1-flash'), model('glm-5.3')]);
+  const gears = merged.slice(0, 4);
+  assert.deepEqual(
+    gears.map((entry) => entry.name),
+    MODEL_GEARS.map((gear) => gear.label),
+  );
+  for (const gear of gears) assert.equal(gear.coefficient, undefined, '倍率是具体模型的价钱，档位不标');
+});
+
+test('档位继承它落到的具体模型的预算与模态', () => {
+  const merged = withModelGears([
+    { ...model('deepseek-v4.1-flash'), contextWindow: 1_048_576, maxTokens: 65_536, supportsImages: true },
+    { ...model('glm-5.3'), contextWindow: 202_752, maxTokens: 32_768, supportsImages: false },
+  ]);
+  const byId = new Map(merged.map((entry) => [entry.id, entry]));
+  assert.equal(byId.get('auto')?.contextWindow, 1_048_576);
+  assert.equal(byId.get('auto')?.supportsImages, true);
+  assert.equal(byId.get('extreme')?.contextWindow, 202_752, '极致落到 glm-5.3');
+  assert.equal(byId.get('extreme')?.maxTokens, 32_768);
+  // 档位自己已经把思考定死了，不再给 DSH 一个会打架的强度选择器。
+  assert.equal(byId.get('balanced')?.supportsReasoning, false);
+});
+
+test('具体模型不在目录里时档位退回第一条，仍能落地', () => {
+  const merged = withModelGears([model('only-model')]);
+  const gears = merged.slice(0, 4);
+  assert.equal(gears.length, 4);
+  for (const gear of gears) assert.equal(gear.contextWindow, 1_000_000);
+});
+
+test('空目录不加档位：没有可落地的模型，档位只是一句空话', () => {
+  assert.deepEqual(withModelGears([]), []);
 });
