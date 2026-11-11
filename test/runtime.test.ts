@@ -8,7 +8,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { filterEnabledModels, withModelGears, withStudioCatalog } from '../src/host/runtime.ts';
+import { filterEnabledModels, withModelGears } from '../src/host/runtime.ts';
 import { MODEL_GEARS } from '../src/constants.ts';
 import type { GatewayModel } from '../src/protocol/client.ts';
 
@@ -99,37 +99,9 @@ test('空目录不加档位：没有可落地的模型，档位只是一句空�
   assert.deepEqual(withModelGears([]), []);
 });
 
-
-test('目录取果办 studio 交集：只留果办清单里也有的，顺序跟果办走', () => {
-  const studio = new Map(
-    ['glm-5.3', 'deepseek-v4.1-flash-1017'].map((id) => [id, { supportsReasoning: true }]),
-  );
-  const merged = withStudioCatalog(
-    [model('deepseek-v4.1-flash-1017'), model('kimi-k3-test-1009'), model('glm-5.3')],
-    studio,
-  );
-  assert.deepEqual(ids(merged), ['glm-5.3', 'deepseek-v4.1-flash-1017'], '果办顺序优先，test 变体不出现');
-});
-
-test('studio 没读到（客户端没在跑）→ 退回网关全量，不让选择器变空', () => {
-  const full = [model('a'), model('b')];
-  assert.equal(withStudioCatalog(full, new Map()), full);
-});
-
-test('studio 有内容但与网关一个都对不上 → 原样返回（宁可多显示）', () => {
-  const full = [model('a')];
-  const studio = new Map([['ghost', { supportsReasoning: false }]]);
-  assert.equal(withStudioCatalog(full, studio), full);
-});
-
-test('档位的落地查找走网关全量，不受展示清单筛选影响', () => {
-  const studio = new Map([['glm-5.3', { supportsReasoning: true }]]);
-  const full = [model('deepseek-v4.1-flash'), model('glm-5.3')];
-  const display = withStudioCatalog(full, studio);
-  const merged = withModelGears(full, display);
-  // 极致落到 glm-5.3（在清单里）；auto/快速/均衡落到 deepseek-v4.1-flash（只在网关全量里），
-  // 落地照样成功，但展示清单里没有它本体。
-  assert.deepEqual(ids(merged).slice(0, 4), ['auto', 'fast', 'balanced', 'extreme']);
-  assert.deepEqual(ids(merged).slice(4), ['glm-5.3']);
-  assert.ok(!ids(merged).includes('deepseek-v4.1-flash'), '网关内部部署不该出现在选择器里');
+test('上游全量照原样展示：内部部署（-test / -host）也在目录里，不按果办清单筛', () => {
+  // 用户明确要求不取交集：网关给多少就展示多少，由勾选表决定选择器里出现谁。
+  const full = [model('glm-5.3'), model('glm-5.3-flash'), model('kimi-k3-test-1009')];
+  const merged = withModelGears(full);
+  assert.deepEqual(ids(merged), ['auto', 'fast', 'balanced', 'extreme', 'glm-5.3', 'glm-5.3-flash', 'kimi-k3-test-1009']);
 });

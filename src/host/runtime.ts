@@ -141,31 +141,15 @@ export function withCoefficients(models: readonly GatewayModel[], rates: Readonl
 }
 
 /**
- * 只保留果办 studio 目录里也有的模型（按果办自己的顺序排）。
+ * 已回退：曾经只保留果办 studio 清单里的模型（取交集），用户明确要求不要。
  *
- * 网关 `/models` 是 ModelArts 的**原始部署表**，混着 `-test` / `-host` / `-bnt` /
- * `-qianfan` 这类内部变体；果办界面给用户看的是 `/api/maas-studio-models` 那份清单。
- * 用户要求「严格按照上游果办接口提供的模型去展示」，指的就是后者——所以目录取交集：
- * studio 有的才显示，顺序也跟 studio 走。studio 没读到（客户端没在跑）时退回网关全量，
- * 宁可多显示也不让选择器变空。
+ * 保留这一行历史说明是为了防止再次加回来：网关 `/models` 虽然是 ModelArts 的原始
+ * 部署表（含 `-test` / `-host` / `-bnt` 这类内部变体），但用户要求**照上游全量展示**，
+ * 由人工勾选决定选择器里出现哪些。studio 清单只用来补展示名、上下文窗口与思考能力。
  *
- * @param models - 网关目录（已补齐果办能力读数）。
- * @param studio - 果办 studio 目录（键为模型 id）。
- * @returns 交集目录；studio 为空或一个都对不上时原样返回。
+ * @deprecated 不再参与目录构建；留着只为让「为什么不取交集」有据可查。
  */
-export function withStudioCatalog(
-  models: readonly GatewayModel[],
-  studio: ReadonlyMap<string, { displayName?: string; contextWindow?: number; supportsReasoning: boolean }>,
-): readonly GatewayModel[] {
-  if (studio.size === 0) return models;
-  const byId = new Map(models.map((entry) => [entry.id.trim(), entry]));
-  const kept: GatewayModel[] = [];
-  for (const id of studio.keys()) {
-    const model = byId.get(id);
-    if (model !== undefined) kept.push(model);
-  }
-  return kept.length > 0 ? kept : models;
-}
+export const STUDIO_CATALOG_INTERSECTION_RETIRED = true;
 
 /**
  * 把果办的四个档位（Auto / 快速 / 均衡 / 极致）并进目录，排在最前。
@@ -178,10 +162,10 @@ export function withStudioCatalog(
  * 三条细节：
  * - 档位不挂倍率：倍率是具体模型的价钱，档位是策略，标上去会随上游换模型而说谎。
  * - 档位的上下文窗口 / 输出上限 / 图片能力取它落到的那个具体模型，否则 DSH 侧预算对不上。
- * - 具体模型从 `pool`（网关全量）里找——档位要能落地，跟「展示清单筛选了谁」无关。
+ * - 具体模型从 `pool`（网关全量）里找；找不到就退回目录第一条。
  *
- * @param models - 网关全量目录（档位落地的查找池）。
- * @param display - 展示清单（档位排在它前面）；缺省等于 `models`。
+ * @param models - 网关全量目录（已补过倍率与果办能力读数）。
+ * @param display - 选择器展示清单（档位排在它前面）；缺省等于 `models`。
  * @returns 档位 + 展示清单；全量为空时原样返回。
  */
 export function withModelGears(
@@ -318,7 +302,7 @@ export function createRuntime(options: RuntimeOptions): Runtime {
         // 两路控制面读数并行取：倍率（计费）与能力（上下文窗口 / 推理），互不依赖。
         const [rates, studio] = await Promise.all([options.rates.read(), options.studio.read()]);
         const decorated = withCoefficients(withStudioCapabilities(models, studio), rates);
-        setCatalog(withModelGears(decorated, withStudioCatalog(decorated, studio)));
+        setCatalog(withModelGears(decorated));
         return undefined;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);

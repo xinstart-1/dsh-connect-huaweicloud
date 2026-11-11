@@ -201,21 +201,9 @@ if (problems.length === 0 && actionRoute !== undefined && statusRoute !== undefi
   if (refreshedIds.slice(0, 4).join(',') !== GEAR_IDS.join(',')) {
     problems.push(`刷新后的目录应以四个档位开头，实际 ${JSON.stringify(refreshedIds)}`);
   }
-  // 档位之后是「网关目录 ∩ 果办 studio 清单」。本机有果办客户端在跑时控制面真的会回，
-  // 网关里那些 studio 没有的内部部署会被筛掉；没有客户端时退回网关全量。两种都合法：
-  // 只断言它是 UPSTREAM_MODELS 的非空有序子序列。
-  const rest = refreshedIds.slice(4);
-  let cursor = 0;
-  for (const id of rest) {
-    const found = UPSTREAM_MODELS.indexOf(id, cursor);
-    if (found === -1) {
-      problems.push(`档位之后的目录出现上游桩里没有的 id：${id}（完整 ${JSON.stringify(refreshedIds)}）`);
-      break;
-    }
-    cursor = found + 1;
-  }
-  if (rest.length === 0) {
-    problems.push(`档位之后没有模型了，选择器会整组消失：${JSON.stringify(refreshedIds)}`);
+  // 档位之后就是网关全量，逐条、同序、不筛（不按果办 studio 清单取交集）。
+  if (refreshedIds.slice(4).join(',') !== UPSTREAM_MODELS.join(',')) {
+    problems.push(`档位之后的目录应与上游桩逐条一致，实际 ${JSON.stringify(refreshedIds)}`);
   }
 
   // ── 2. 取消勾选一个模型：动作必须成功，并且广播一次 adapter 更新 ──────────
