@@ -319,6 +319,13 @@ describe('思考档位下发', () => {
     assert.equal(out['thinking'], undefined);
     assert.equal(out['reasoning_effort'], undefined);
   });
+
+  test('DSH 的 off 档（关思考）翻成 thinking disabled', () => {
+    // 思考档位菜单里那行 Off 发出来的就是 'off'，之前没进别名表会被原样透传给上游。
+    const out = text({ model: 'glm-5.3', reasoning_effort: 'off', messages: [] });
+    assert.deepEqual(out['thinking'], { type: 'disabled' });
+    assert.equal(out['reasoning_effort'], undefined, '关思考时不该再带强度');
+  });
 });
 
 describe('档位模型落地（model 就是档位名）', () => {

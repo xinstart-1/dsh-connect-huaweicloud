@@ -11,6 +11,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  GEAR_BY_LEVEL,
   catalogName,
   coefficientInline,
   formatContextWindow,
@@ -140,6 +141,20 @@ test('客户端清单解析：取 list[] 的 model/displayName，跳过 enabled=
 test('客户端清单形状不对 → 空数组（调用方退回网关全量，不猜）', () => {
   assert.deepEqual(parseClientModels('nope'), []);
   assert.deepEqual(parseClientModels({ models: [{ id: 'x' }] }), [], 'models 是模型广场的形状，不是客户端清单');
+});
+
+test('思考档位菜单只留四行：Off / Low / Medium / High', () => {
+  // 回归测试：之前七档全挂上了，菜单列成 Default/Off/Minimal/Low/Medium/High/Xhigh/Max。
+  // pi-ai 的 getSupportedThinkingLevels() 里 minimal/low 无条件显示、只剩 null 能删行，
+  // 所以能压到的极限就是这四行；off 必须显式映射，否则还会多一行 Default。
+  const map = GEAR_BY_LEVEL;
+  assert.equal(map.off, 'off', 'off 不给值是 undefined，菜单会多一行 Default');
+  assert.equal(map.minimal, 'off', 'minimal 删不掉，只能落到关思考');
+  assert.equal(map.low, 'off', 'low 同理');
+  assert.equal(map.medium, 'balanced', '中强度 → 果办均衡档');
+  assert.equal(map.high, 'extreme', '高强度 → 果办极致档');
+  assert.equal(map.xhigh, null, 'xhigh 必须设 null 才能从菜单里去掉');
+  assert.equal(map.max, null, 'max 同理');
 });
 
 test('parseContextLength 认 K/M 与纯数字，认不出返回 undefined', () => {

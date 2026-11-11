@@ -234,6 +234,8 @@ export function applyThinkingGear(out: Record<string, unknown>): void {
  * 档位词 → 果办四档。`auto` 只开思考不指定强度，因此不单独设 effort。
  */
 const GEAR_ALIASES: Readonly<Record<string, 'fast' | 'balanced' | 'extreme' | 'auto'>> = {
+  // `off` 是 DSH 关思考那一档的原文；`fast` 是果办档位模型（快速），两者都是「关思考」。
+  off: 'fast',
   fast: 'fast',
   minimal: 'fast',
   low: 'fast',

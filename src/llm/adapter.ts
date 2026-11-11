@@ -28,21 +28,32 @@ const NO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
  * 开关打开 —— 宁可没有档位控制，也不给几个看起来能用、实际被忽略的选项。
  */
 /**
- * pi 的思考档位 → 果办的档位关键字（`fast` / `balanced` / `extreme`）。
+ * pi 的思考档位 → 果办真实存在的强度。
  *
- * 果办自己的四档是 auto / 快速 / 均衡 / 极致，思考参数写在它的 relay 表里：
- * fast 关思考、balanced 开思考且 `reasoning_effort: medium`、extreme 开思考且 high。
- * 这里只做「档位名」映射，真正的参数由 shim 按同一张表翻译 —— 两端都不硬编码强度。
- * 非推理模型不挂这张表，选择器里就不会出现没有意义的档位。
+ * 果办对外只有三档实义：**关思考 / 中强度 / 高强度**（它的 Auto、快速、均衡、极致四个
+ * 「模型」背后就是这三种参数组合）。DSH 的档位菜单则固定列 `off / minimal / low /
+ * medium / high / xhigh / max` 七项，去掉的办法只有一条：把值设成 `null`。
+ *
+ * 但 `null` 只对 `xhigh` 与 `max` 有效 —— pi-ai 的 `getSupportedThinkingLevels()` 里
+ * `minimal` / `low` 是无条件显示，这两档去不掉。所以这里把七档压成**四行**：
+ *
+ * - `off` 显式映射成 `'off'`：留 `undefined` 会让菜单多出一行「Default」，而果办
+ *   没有「默认」这回事，只有关与不关；
+ * - `minimal` / `low` 都落到「关思考」——果办最轻的一档就是关，没有更细的档；
+ * - `medium` → 中强度；`high` → 高强度；
+ * - `xhigh` / `max` → `null`，从菜单里彻底消失。
+ *
+ * 真正的请求参数由 `protocol/client.ts` 的 `applyThinkingGear` 按同一张表翻译，
+ * 这里只负责「菜单显示什么」。
  */
-const GEAR_BY_LEVEL = {
-  off: 'fast',
-  minimal: 'fast',
-  low: 'fast',
+export const GEAR_BY_LEVEL = {
+  off: 'off',
+  minimal: 'off',
+  low: 'off',
   medium: 'balanced',
   high: 'extreme',
-  xhigh: 'extreme',
-  max: 'extreme',
+  xhigh: null,
+  max: null,
 } as const;
 
 /** 把一个目录条目变成 pi-ai 的 chat model。 */
