@@ -1,0 +1,9 @@
+# 统一用 LF：src/client/bundle.js 的静态检查按 '\n' 切行，CRLF 检出会让
+# 「CSS 数组开头」「en 缺键」等构造样本匹配失败（Windows 上 core.autocrlf=true 时必现）。
+* text=auto eol=lf
+
+# 明确二进制，避免 git 改写
+*.png binary
+*.jpg binary
+*.ico binary
+*.tgz binary

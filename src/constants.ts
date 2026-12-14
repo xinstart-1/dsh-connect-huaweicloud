@@ -14,7 +14,7 @@
 export const PROVIDER = 'officeace';
 
 /** 插件版本号（卡片与日志显示）。与 `package.json` 的 `version` 一致，由 gate 校验。 */
-export const VERSION = '0.0.40';
+export const VERSION = '0.2.0';
 
 /** 设置页命名空间。 */
 export const SETTINGS_NS = 'officeace';
@@ -252,6 +252,9 @@ export const QUOTA_FRESH_MS = 10 * 60 * 1000;
 
 /** 图片请求预算，与 `dsh-llm-pi-ai` 的默认值一致。 */
 export const REQUEST_IMAGE_BUDGETS = {
+  // 0.3.0 起 `ResolvedPiAiProviderProfile` 要求这一项（旧版本由默认值补齐）。
+  // 20 是 `DEFAULT_REQUEST_IMAGE_BUDGET_COUNT`：每 20 张图片重新分配一次总量预算。
+  requestImageBudgetCount: 20,
   maxRequestImageBytes: 20_971_520,
   requestImagePixelBudget: 4_194_304,
   requestImageMaxBytes: 1_048_576,
