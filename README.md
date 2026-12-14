@@ -38,6 +38,16 @@ dsh plugin --profile desktop add link:X:/Agent/deepseek插件/dsh-connect-huawei
 
 装完**完全退出 DSH（含托盘）再启动**，然后进「设置 → 果办 OfficeAce」。
 
+### 版本兼容
+
+| 插件 | DSH | 说明 |
+| --- | --- | --- |
+| 0.1.0+ | 0.2.1-rc.1 ~ 0.3.x | 当前版本，已在 0.3.0-rc.1 上实测 |
+| 0.0.5 及更早 | 0.2.1-rc.1 ~ 0.2.x | 0.3.0 会因 `engines.dsh` 上限判为不兼容而**静默不加载** |
+
+DSH 0.3.0 起把「插件声明的 dsh 版本」当硬门槛：`engines.dsh` 不匹配时插件被预检拒绝，
+现象是装上了但设置里没有这一页、模型选择器里也没有 `officeace`。升级 DSH 后先确认装的是 0.1.0+。
+
 ---
 
 ## 使用

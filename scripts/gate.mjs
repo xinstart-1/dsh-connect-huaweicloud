@@ -24,6 +24,8 @@ const steps = [
   ['preview-ui', [NODE, 'scripts/preview-ui.mjs', '--check']],
   // 宿主能不能真的 import 这个包、client.js 能不能解析。
   ['check-host', [NODE, 'scripts/check-host.mjs']],
+  // 浏览器半边的**装配**形状：静态检查挡不住「宿主 API 换了形状」，这里真跑一次 apply。
+  ['smoke-client', [NODE, 'scripts/smoke-client.mjs']],
   // files 白名单漏一个目录 = 本地全绿、装的人拿到一个没界面的包。
   ['check-pack', [NODE, 'scripts/check-pack.mjs']],
   ['tests', [NODE, '--experimental-strip-types', '--test', 'test/*.test.ts']],
