@@ -59,6 +59,14 @@ export interface PluginState {
    * 单条都勾上等于缺省（全部可见）。
    */
   disabledModels?: string[];
+  /**
+   * 用户手动改过的上下文窗口（模型 id → token）。
+   *
+   * 上游目录给的窗口不一定符合使用场景：果办客户端自己能调 600K，插件这边也要能调，
+   * 否则 DSH 会按目录里的值做预算，把长上下文压掉。这里存**覆盖**而不是默认值：
+   * 没改过的模型继续跟上游走，上游改了窗口也不用回来清理。
+   */
+  contextWindows?: Record<string, number>;
 }
 
 /** 缺省状态。 */
@@ -69,6 +77,52 @@ export const DEFAULT_STATE: PluginState = Object.freeze({
   pollIntervalMs: 300_000,
   showQuota: true,
 });
+
+/** 上下文窗口覆盖值的下界与上界（token）。 */
+export const CONTEXT_WINDOW_MIN = 4_096;
+export const CONTEXT_WINDOW_MAX = 2_000_000;
+
+/**
+ * 把用户填的上下文窗口收敛成合法值。
+ *
+ * 只接受有限正整数：带单位的串（128k）直接判非法 —— 猜单位等于悄悄改掉用户的意思，
+ * 宁可让它回落到默认值；超出上下界的值同理（写 100 万倍不会让上游真的收那么多）。
+ *
+ * @param value - 任意输入（状态文件或动作体）。
+ * @returns 落在 [CONTEXT_WINDOW_MIN, CONTEXT_WINDOW_MAX] 内的整数；非法返回 undefined。
+ */
+export function normalizeContextWindow(value: unknown): number | undefined {
+  const parsed =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && /^[0-9]+$/u.test(value.trim())
+        ? Number.parseInt(value.trim(), 10)
+        : Number.NaN;
+  if (!Number.isFinite(parsed)) return undefined;
+  const rounded = Math.floor(parsed);
+  if (rounded < CONTEXT_WINDOW_MIN || rounded > CONTEXT_WINDOW_MAX) return undefined;
+  return rounded;
+}
+
+/**
+ * 收敛上下文窗口覆盖表：键必须是非空模型 id，值必须落在合法区间。
+ *
+ * 坏条目直接丢掉而不是保留原值：一个 `"128k"` 留在表里会让整条模型在运行时算不出预算。
+ *
+ * @param raw - 状态文件里的原始值。
+ * @returns 干净的覆盖表；没有合法条目时返回空对象。
+ */
+function normalizeContextWindows(raw: unknown): Record<string, number> {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, number> = {};
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    const key = id.trim();
+    if (key === '') continue;
+    const window = normalizeContextWindow(value);
+    if (window !== undefined) out[key] = window;
+  }
+  return out;
+}
 
 /** 状态文件路径。 */
 export function statePath(home?: string): string {
@@ -87,12 +141,14 @@ function normalize(raw: unknown): PluginState {
   const disabledModels = Array.isArray(record['disabledModels'])
     ? record['disabledModels'].filter((id): id is string => typeof id === 'string' && id !== '')
     : [];
+  const contextWindows = normalizeContextWindows(record['contextWindows']);
   return {
     schemaVersion: 1,
     accountPoolEnabled: record['accountPoolEnabled'] === true,
     enabledAccounts: [...new Set(members)],
     ...(typeof selectedId === 'string' && selectedId !== '' ? { selectedId } : {}),
     ...(disabledModels.length > 0 ? { disabledModels: [...new Set(disabledModels)] } : {}),
+    ...(Object.keys(contextWindows).length > 0 ? { contextWindows } : {}),
     pollIntervalMs:
       typeof poll === 'number' && POLL_INTERVAL_CHOICES.includes(poll) ? poll : DEFAULT_STATE.pollIntervalMs,
     showQuota: record['showQuota'] !== false,

@@ -257,6 +257,59 @@ if (problems.length === 0 && actionRoute !== undefined && statusRoute !== undefi
     }
   }
   if (status.defaultModel !== undefined) problems.push('status 里还留着旧的 defaultModel 字段');
+
+  // ── 5. 上下文窗口覆盖：动作 → 状态落盘 → 目录与状态快照都跟着变 ──────────────
+  const windowRes = fakeResponse();
+  actionRoute.handler(
+    fakeRequest({ body: JSON.stringify({ action: 'set-context-window', modelId: 'glm-5.3', contextWindow: 600000 }) }),
+    windowRes,
+  );
+  await windowRes.done;
+  const windowReply = JSON.parse(windowRes.payload);
+  if (windowRes.status !== 200 || windowReply.ok !== true) {
+    problems.push(`set-context-window 动作失败：${windowRes.status} ${windowRes.payload}`);
+  }
+  const afterState = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : {};
+  if (afterState.contextWindows?.['glm-5.3'] !== 600000) {
+    problems.push(`状态里没有写入上下文窗口覆盖：${JSON.stringify(afterState.contextWindows)}`);
+  }
+  const windowModels = Array.isArray(windowReply.status?.models) ? windowReply.status.models : [];
+  const overridden = windowModels.find((entry) => entry.id === 'glm-5.3');
+  if (overridden?.contextWindow !== 600000) {
+    problems.push(`状态快照里的窗口没跟着改：${String(overridden?.contextWindow)}`);
+  }
+  if (overridden?.contextWindowOverride !== 600000 || overridden?.contextWindowDefault === undefined) {
+    problems.push('状态快照缺 contextWindowOverride / contextWindowDefault，界面显示不出默认值');
+  }
+  const gearRow = windowModels.find((entry) => entry.id === 'auto');
+  if (gearRow?.gear !== true) problems.push('档位行没有标 gear，界面会给它一个不该有的窗口输入框');
+
+  // 越界值必须被拒，且不写坏已存的覆盖。
+  const badRes = fakeResponse();
+  actionRoute.handler(
+    fakeRequest({ body: JSON.stringify({ action: 'set-context-window', modelId: 'glm-5.3', contextWindow: 1 }) }),
+    badRes,
+  );
+  await badRes.done;
+  const badReply = JSON.parse(badRes.payload);
+  if (badReply.ok !== false) problems.push('越界的上下文窗口没有被拒绝');
+  const keptState = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : {};
+  if (keptState.contextWindows?.['glm-5.3'] !== 600000) problems.push('越界请求把已存的覆盖改坏了');
+
+  // 恢复默认：`contextWindow: null` 删掉覆盖。
+  const resetRes = fakeResponse();
+  actionRoute.handler(
+    fakeRequest({ body: JSON.stringify({ action: 'set-context-window', modelId: 'glm-5.3', contextWindow: null }) }),
+    resetRes,
+  );
+  await resetRes.done;
+  const resetReply = JSON.parse(resetRes.payload);
+  if (resetReply.ok !== true) problems.push(`恢复默认失败：${resetReply.message ?? ''}`);
+  const resetModels = Array.isArray(resetReply.status?.models) ? resetReply.status.models : [];
+  const restored = resetModels.find((entry) => entry.id === 'glm-5.3');
+  if (restored?.contextWindowOverride !== undefined) problems.push('恢复默认后覆盖字段还在');
+  const resetState = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : {};
+  if (resetState.contextWindows?.['glm-5.3'] !== undefined) problems.push('恢复默认后状态文件里还留着覆盖');
   // 能力握手：浏览器半边靠它识别「宿主还是旧版」，缺了就会去点一个不存在的动作。
   if (!Array.isArray(status.features) || !status.features.includes('toggle-model')) {
     problems.push(`status.features 里没有 toggle-model，旧宿主检测会失效：${JSON.stringify(status.features)}`);

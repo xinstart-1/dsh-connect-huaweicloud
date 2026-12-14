@@ -211,6 +211,12 @@ export interface ModelView {
   readonly coefficient?: number;
   /** 用户是否勾选了它：只有勾上的才会出现在 DSH 的模型选择器里。 */
   readonly enabled: boolean;
+  /** 果办档位（Auto/快速/均衡/极致）：窗口跟着具体模型走，界面不给它单独的数字框。 */
+  readonly gear?: boolean;
+  /** 用户手改的上下文窗口；缺省表示这个模型跟上游读数走。 */
+  readonly contextWindowOverride?: number;
+  /** 覆盖生效时上游/果办原本给的窗口；界面显示「默认 …」用。 */
+  readonly contextWindowDefault?: number;
 }
 
 /** 一个账号今天的签到状态（输入框积分弹窗用）。 */
@@ -264,6 +270,7 @@ export type HostAction =
   | 'members'
   | 'settings'
   | 'toggle-model'
+  | 'set-context-window'
   | 'test-account';
 
 /** 动作的统一返回形状。 */

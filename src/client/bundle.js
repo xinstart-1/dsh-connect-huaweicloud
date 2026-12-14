@@ -122,6 +122,12 @@
     '.dshc-model[data-enabled="false"] .dshc-model-name{font-weight:400;color:var(--dsw-alias-label-secondary)}',
     '.dshc-model-id{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
     '.dshc-model-state{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
+    /* 上下文窗口输入：模型行右侧那枚小数字框，宽度只够放 7 位数。 */
+    '.dshc-model-window{display:flex;flex:none;align-items:center;gap:6px}',
+    '.dshc-input{flex:none;width:7.5em;font:inherit;font-size:12px;line-height:16px;padding:4px 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary);text-align:right;font-variant-numeric:tabular-nums}',
+    '.dshc-input::placeholder{color:var(--dsw-alias-label-tertiary)}',
+    '.dshc-input:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
+    '.dshc-input:disabled{opacity:.45;cursor:default}',
 
     /* 勾选框：原生控件，只统一尺寸与主色。 */
     '.dshc-check{flex:none;width:15px;height:15px;margin:0;accent-color:var(--dsw-alias-brand-primary);cursor:pointer}',
@@ -261,6 +267,12 @@
     modelRate: '倍率 {value}（来自本机客户端控制面）',
     modelReasoning: '深度思考',
     modelsEmpty: '目录还是空的：模型只从果办上游 /models 取——先确认「账号」里有可用账号，再点右上角「刷新模型」重试。',
+    modelWindowPlaceholder: '上下文',
+    modelWindowHint: '上下文窗口（token）。改完失焦即生效；DSH 按这个数做预算。',
+    modelWindowDefault: '果办原本给的是 {value}',
+    modelWindowReset: '恢复',
+    modelWindowAria: '{name} 的上下文窗口（token）',
+    modelWindowRange: '上下文窗口要在 4096 ~ 2000000 之间（token）。',
     hostStale: 'DSH 里还跑着旧版宿主（v{version}），页面已是新版：勾选这类新动作会被它拒绝。完全退出 DSH（含托盘图标）再启动一次即可。',
 
     sectionOther: '其它',
@@ -365,6 +377,12 @@
     modelRate: 'rate {value} (from the local client control plane)',
     modelReasoning: 'reasoning',
     modelsEmpty: 'The catalog is empty: models come only from the upstream /models call — make sure Accounts has a usable account, then press "Refresh models" to retry.',
+    modelWindowPlaceholder: 'Context',
+    modelWindowHint: 'Context window in tokens. Applied on blur; DSH budgets against this number.',
+    modelWindowDefault: 'OfficeAce reports {value}',
+    modelWindowReset: 'Reset',
+    modelWindowAria: 'Context window of {name} in tokens',
+    modelWindowRange: 'Context window must be between 4096 and 2000000 tokens.',
     hostStale: 'DSH is still running an old host (v{version}) while the page is new, so new actions like checking models get rejected. Quit DSH completely (tray included) and start it again.',
 
     sectionOther: 'Other',
@@ -1033,7 +1051,7 @@
             var context = compactWindow(model.contextWindow);
             if (context !== undefined) meta.push(context);
             if (model.supportsReasoning === true) meta.push(t('modelReasoning'));
-            return h('label', {
+            return h('div', {
               key: model.id,
               className: 'dshc-model',
               'data-enabled': enabled ? 'true' : 'false',
@@ -1055,7 +1073,46 @@
                 h('span', { className: 'dshc-model-name' }, label),
                 h('span', { className: 'dshc-model-id' }, meta.join(' · '))
               ),
-              h('span', { className: 'dshc-model-state' }, enabled ? t('modelStateOn') : t('modelStateOff'))
+              h('span', { className: 'dshc-model-state' }, enabled ? t('modelStateOn') : t('modelStateOff')),
+              /* 上下文窗口：模型行是 <div>，输入框要能独立点，不能落在 label 里。
+                 档位（Auto/快速/均衡/极致）没有自己的窗口，跟着落地的具体模型走，不给数字框。 */
+              model.gear === true ? null : h('span', { className: 'dshc-model-window' },
+                h('input', {
+                  type: 'number',
+                  className: 'dshc-input',
+                  min: 4096,
+                  max: 2000000,
+                  step: 1024,
+                  value: String(typeof model.contextWindow === 'number' ? model.contextWindow : ''),
+                  placeholder: t('modelWindowPlaceholder'),
+                  disabled: busy || hostStale,
+                  'aria-label': format(t('modelWindowAria'), { name: displayName }),
+                  title: model.contextWindowDefault === undefined
+                    ? t('modelWindowHint')
+                    : format(t('modelWindowDefault'), { value: compactWindow(model.contextWindowDefault) }),
+                  onBlur: function (event) {
+                    var next = Number(event.target.value);
+                    if (!isFinite(next) || next <= 0) return;
+                    if (next === model.contextWindow) return;
+                    void run('set-context-window', { modelId: model.id, contextWindow: Math.floor(next) });
+                  },
+                  onKeyDown: function (event) {
+                    if (event.key === 'Enter') event.target.blur();
+                  }
+                }),
+                model.contextWindowOverride === undefined
+                  ? null
+                  : h('button', {
+                      type: 'button',
+                      className: 'dshc-btn',
+                      'data-size': 'sm',
+                      disabled: busy,
+                      title: format(t('modelWindowDefault'), { value: compactWindow(model.contextWindowDefault) }),
+                      onClick: function () {
+                        void run('set-context-window', { modelId: model.id, contextWindow: null });
+                      }
+                    }, t('modelWindowReset'))
+              )
             );
           });
           var modelList = models.length === 0

@@ -15,9 +15,9 @@
 
 import type { DesktopProbe } from '../credentials/probe.ts';
 import type { Vault } from '../credentials/vault.ts';
-import { MODEL_GEARS } from '../constants.ts';
+import { MODEL_GEARS, gearOf } from '../constants.ts';
 import type { GatewayModel } from '../protocol/client.ts';
-import type { PluginState } from '../state.ts';
+import { CONTEXT_WINDOW_MAX, CONTEXT_WINDOW_MIN, normalizeContextWindow, type PluginState } from '../state.ts';
 import type {
   ActionResult,
   GatewayCredential,
@@ -231,6 +231,36 @@ export function withModelGears(
  * @param studio - 果办目录读数。
  * @returns 补齐后的目录；没有可用读数时原样返回同一个数组。
  */
+/**
+ * 把用户手改的上下文窗口贴到目录上。
+ *
+ * 为什么放在链路最后：上游目录与果办读数每一轮都会重算，覆盖值必须压在它们之上，
+ * 否则刷新一次就被改回去。
+ *
+ * 只改 `contextWindow`，并记 `contextFromStudio = true` —— 那是「这个数有出处」的标记，
+ * 让选择器里那行说明照常显示上下文；窗口不合法（状态文件被手改坏）的条目原样保留。
+ *
+ * @param models - 已补齐上游读数的目录。
+ * @param overrides - 模型 id → token；空表时原样返回同一个数组。
+ * @returns 贴好覆盖值的目录。
+ */
+export function withContextOverrides(
+  models: readonly GatewayModel[],
+  overrides: Readonly<Record<string, number>>,
+): readonly GatewayModel[] {
+  const ids = Object.keys(overrides);
+  if (ids.length === 0) return models;
+  let changed = false;
+  const result = models.map((model) => {
+    const raw = overrides[model.id.trim()];
+    const window = normalizeContextWindow(raw);
+    if (window === undefined || window === model.contextWindow) return model;
+    changed = true;
+    return { ...model, contextWindow: window, contextFromStudio: true };
+  });
+  return changed ? result : models;
+}
+
 export function withStudioCapabilities(
   models: readonly GatewayModel[],
   studio: ReadonlyMap<string, { displayName?: string; contextWindow?: number; supportsReasoning: boolean }>,
@@ -272,6 +302,13 @@ export function createRuntime(options: RuntimeOptions): Runtime {
 
   // 目录只来自上游 `/models`：没有兜底表，取不到就是空的（宁可没有模型，也不编造）。
   let catalog: readonly GatewayModel[] = [];
+  /**
+   * 上游/果办给出的窗口（未含用户覆盖）。
+   *
+   * 界面要能回答「这个模型的原始读数是多少」，而目录里的 `contextWindow` 已经被覆盖过；
+   * 每轮刷新时顺手记一份，覆盖被清掉时界面立刻退回原始值。
+   */
+  const defaultContextWindows = new Map<string, number>();
   let desktop: DesktopProbe = { installed: false, reason: 'desktop-missing', accounts: [] };
   let desktopProbedAtMs = 0;
   let activeId: string | undefined;
@@ -288,6 +325,9 @@ export function createRuntime(options: RuntimeOptions): Runtime {
   /** 用户取消勾选的模型 id；列表里可能含上游已下架的 id，比较时逐条对目录。 */
   const disabledModels = (): readonly string[] => options.readState().disabledModels ?? [];
 
+  /** 用户手动改过的上下文窗口；动作改完立刻生效（下次重建目录时读一次）。 */
+  const contextWindows = (): Readonly<Record<string, number>> => options.readState().contextWindows ?? {};
+
   /**
    * 对 DSH 可见的目录：勾选表里勾上的模型，保留上游顺序。
    */
@@ -297,7 +337,21 @@ export function createRuntime(options: RuntimeOptions): Runtime {
   /** 卡片用的模型视图：每条带上自己的勾选状态。 */
   const viewModels = (): ModelView[] => {
     const shown = new Set(advertisedCatalog().map((entry) => entry.id));
-    return catalog.map((entry) => ({ ...entry, enabled: shown.has(entry.id) }));
+    const overrides = contextWindows();
+    return catalog.map((entry) => {
+      const override = overrides[entry.id];
+      return {
+        ...entry,
+        enabled: shown.has(entry.id),
+        // 档位不是真模型：它的窗口跟着落地的那个具体模型走，界面不给它单独的数字框。
+        ...(gearOf(entry.id) === undefined ? {} : { gear: true }),
+        ...(override === undefined ? {} : { contextWindowOverride: override }),
+        // 覆盖生效时把原始读数一并透出：界面要能显示「默认 1M」，否则用户改完就失去参照。
+        ...(override === undefined
+          ? {}
+          : { contextWindowDefault: defaultContextWindows.get(entry.id) ?? entry.contextWindow }),
+      };
+    });
   };
 
   /**
@@ -323,6 +377,29 @@ export function createRuntime(options: RuntimeOptions): Runtime {
     return order;
   };
 
+  /** 上游读数（未含用户覆盖、未并档位）：改窗口时从它重算，不重新发请求。 */
+  let catalogBase: readonly GatewayModel[] = [];
+  /** 上一次读到的果办客户端展示清单；重算目录时沿用，免得选择器条目顺序跳动。 */
+  let catalogClientModels: readonly { readonly id: string; readonly displayName?: string }[] = [];
+
+  /**
+   * 按当前状态重算目录：贴用户覆盖 → 并档位 → 写缓存并广播。
+   *
+   * 顺序有意义：覆盖必须贴在并档位**之前**，档位继承它落到的那个具体模型的窗口；
+   * 反过来档位就还印着上游的旧值。
+   */
+  const applyContextWindows = (): void => {
+    if (catalogBase.length === 0) return;
+    const adjusted = withContextOverrides(catalogBase, contextWindows());
+    // 默认窗口取自**未覆盖**的目录：界面要显示「果办原本给的是 1M」。
+    const originalDisplay = withClientCatalog(catalogBase, catalogClientModels);
+    defaultContextWindows.clear();
+    for (const entry of withModelGears(originalDisplay, originalDisplay)) {
+      defaultContextWindows.set(entry.id, entry.contextWindow);
+    }
+    setCatalog(withModelGears(adjusted, withClientCatalog(adjusted, catalogClientModels)));
+  };
+
   /** 拉一次目录；失败保留旧目录（目录是能活过重启的事实，一次失败不该让它消失）。 */
   const refreshCatalog = async (): Promise<string | undefined> => {
     for (const id of await attemptOrder()) {
@@ -341,7 +418,10 @@ export function createRuntime(options: RuntimeOptions): Runtime {
         const effectiveRates = rates.size > 0 ? rates : FALLBACK_RATES;
         const decorated = withCoefficients(withStudioCapabilities(models, studio), effectiveRates);
         // 展示清单以果办客户端为准；档位的落地查找仍走网关全量（decorated）。
-        setCatalog(withModelGears(decorated, withClientCatalog(decorated, clientModels)));
+        // 先把「上游读数」存一份：用户改上下文窗口时不必重新拉上游，直接从这份重算。
+        catalogBase = decorated;
+        catalogClientModels = clientModels;
+        applyContextWindows();
         return undefined;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -520,6 +600,44 @@ export function createRuntime(options: RuntimeOptions): Runtime {
           await options.saveState({ disabledModels: [...off] });
           // 可见集合变了：让 adapter 重新注册并广播，DSH 的模型选择器才跟着变。
           options.onCatalog?.();
+          return { ok: true, status: await statusOf() };
+        }
+
+        case 'set-context-window': {
+          const modelId = textOf(body, 'modelId');
+          if (modelId === undefined) return { ok: false, message: '缺少 modelId' };
+          if (!catalog.some((entry) => entry.id === modelId)) {
+            return { ok: false, message: '目录里没有这个模型，先刷新目录' };
+          }
+          // 档位的窗口由它落地的具体模型决定（改那个模型才有意义），单独给档位存一个只会被忽略。
+          if (gearOf(modelId) !== undefined) {
+            return { ok: false, message: '档位没有独立的上下文窗口：改它落到的那个具体模型', status: await statusOf() };
+          }
+          // 只保留仍存在于目录里的覆盖项，理由与 disabledModels 相同：上游下架又上架不该继承旧值。
+          const known = new Set(catalog.map((entry) => entry.id));
+          const next: Record<string, number> = {};
+          for (const [id, value] of Object.entries(contextWindows())) {
+            if (known.has(id)) next[id] = value;
+          }
+          const raw = body['contextWindow'];
+          if (raw === null) {
+            // `null` = 恢复默认：删掉覆盖，界面立刻退回上游读数。
+            delete next[modelId];
+          } else {
+            const window = normalizeContextWindow(raw);
+            if (window === undefined) {
+              return {
+                ok: false,
+                message: `上下文窗口要在 ${String(CONTEXT_WINDOW_MIN)} ~ ${String(CONTEXT_WINDOW_MAX)} 之间（token）`,
+                status: await statusOf(),
+              };
+            }
+            next[modelId] = window;
+          }
+          await options.saveState({ contextWindows: next });
+          // 预算变了要重建目录并广播：DSH 的选择器与上下文预算都读这份目录。
+          // 从上游读数重算即可，不必重新拉一次 /models（那要一次网络往返，还受限流）。
+          applyContextWindows();
           return { ok: true, status: await statusOf() };
         }
 

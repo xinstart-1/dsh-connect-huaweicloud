@@ -121,7 +121,7 @@ export function createStatus(deps: StatusDeps): (input: StatusInput) => Promise<
       ...(checkin === undefined ? {} : { checkin }),
       models: input.models,
       /* 能力握手：浏览器半边靠它判断宿主是不是同一版。新增动作时在这里登记。 */
-      features: ['toggle-model'],
+      features: ['toggle-model', 'set-context-window'],
     };
   };
 }
