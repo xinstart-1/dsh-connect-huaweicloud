@@ -390,6 +390,43 @@ describe('网关凭据', () => {
 });
 
 describe('PKCE 形状（通过登录 handle 观察）', () => {
+  test('换账号登录：授权地址先走 IAM 登出链，再回到同一套授权参数', async () => {
+    const { startLogin } = await import('../src/auth/oauth.ts');
+    const fake = fakeFetch({
+      'auth/state': () => new Response(JSON.stringify({ state: 'STATE123' }), { status: 200 }),
+    });
+    const handle = startLogin({ fetch: fake.fetch, switchAccount: true });
+    const settled = handle.result.catch(() => undefined);
+    const url = await handle.authorizeUrl;
+    handle.cancel();
+    await settled;
+
+    assert.ok(url.startsWith('https://id1.cloud.huawei.com/AMW/logout?service='), '必须先清掉华为云 SSO 会话');
+    // 逐层解开 service：CAS 登出 → authui 登出 → 登录页 → 授权页。
+    const authuiLogout = decodeURIComponent(url.slice(url.indexOf('service=') + 'service='.length));
+    assert.ok(authuiLogout.startsWith('https://auth.huaweicloud.com/authui/logout?service='), 'CAS 之后要回到 authui 登出');
+    const loginPage = decodeURIComponent(authuiLogout.slice(authuiLogout.indexOf('service=') + 'service='.length));
+    assert.ok(loginPage.startsWith('https://auth.huaweicloud.com/authui/login.html?service='), '最后必须回到登录页');
+    const authorize = decodeURIComponent(loginPage.slice(loginPage.indexOf('service=') + 'service='.length));
+    assert.ok(authorize.includes('client_id=pdp5_for_agentarts'));
+    assert.ok(authorize.includes('state=STATE123'), 'state 不能因为多绕一跳就丢掉');
+    assert.ok(authorize.includes('code_challenge_method=SHA-256'));
+  });
+
+  test('普通登录不加登出跳转（老账号不必每次退出）', async () => {
+    const { startLogin } = await import('../src/auth/oauth.ts');
+    const fake = fakeFetch({
+      'auth/state': () => new Response(JSON.stringify({ state: 'STATE123' }), { status: 200 }),
+    });
+    const handle = startLogin({ fetch: fake.fetch });
+    const settled = handle.result.catch(() => undefined);
+    const url = await handle.authorizeUrl;
+    handle.cancel();
+    await settled;
+
+    assert.ok(url.startsWith('https://auth.huaweicloud.com/authui/login.html?service='));
+  });
+
   test('授权页 URL 里的 code_challenge_method 是 SHA-256，且 challenge 由 verifier 派生', async () => {
     // 这里只验 URL 形状：真实登录需要浏览器，端到端由 live 验证负责。
     const { startLogin } = await import('../src/auth/oauth.ts');

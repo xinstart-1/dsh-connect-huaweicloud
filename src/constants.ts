@@ -14,7 +14,7 @@
 export const PROVIDER = 'officeace';
 
 /** 插件版本号（卡片与日志显示）。与 `package.json` 的 `version` 一致，由 gate 校验。 */
-export const VERSION = '0.2.0';
+export const VERSION = '0.2.1';
 
 /** 设置页命名空间。 */
 export const SETTINGS_NS = 'officeace';
@@ -62,6 +62,19 @@ export const AUTHORIZE_PATH = '/authui/v1/oauth2/authorize';
 
 /** 果办用的登录页（含 `service` 参数的外层）。 */
 export const LOGIN_PAGE = AUTH_BASE + '/authui/login.html';
+
+/**
+ * 华为云统一身份（CAS）的登出端点。
+ *
+ * 换账号**必须**先清掉它：IAM 的 SSO 会话存在浏览器 Cookie 里，只要它还活着，
+ * `authorize` 页就不会问账号，直接拿上一次登录的那个人签一张新授权码 —— 表现就是
+ * 「点了登录另一个账号，弹出来还是上一个账号的授权页」。
+ * 这是 IAM 前端自己 `logout()` 用的入口（app.bundle.js 里拼的就是这条链）。
+ */
+export const CAS_LOGOUT_URL = 'https://id1.cloud.huawei.com/AMW/logout';
+
+/** authui 登出端点：CAS 登出后回到这里，再由它带着 `service` 跳回授权页。 */
+export const AUTHUI_LOGOUT_URL = AUTH_BASE + '/authui/logout';
 
 /** 果办的 PKCE public client（无 secret）。 */
 export const CLIENT_ID = 'pdp5_for_agentarts';

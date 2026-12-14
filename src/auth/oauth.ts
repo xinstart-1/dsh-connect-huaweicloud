@@ -14,6 +14,8 @@ import { createServer } from 'node:http';
 import {
   AUTH_BASE,
   AUTHORIZE_PATH,
+  AUTHUI_LOGOUT_URL,
+  CAS_LOGOUT_URL,
   CLAW_BASE,
   CLIENT_ID,
   CLOUD_REDIRECT_URI,
@@ -78,6 +80,8 @@ export function startLogin(
     timeoutMs?: number;
     pollIntervalMs?: number;
     fetch?: AuthFetch;
+    /** 换账号登录：打开浏览器前先清掉华为云 SSO 会话，否则授权页会静默复用上一个账号。 */
+    switchAccount?: boolean;
   } = {},
 ): LoginHandle {
   const fetcher: AuthFetch = options.fetch ?? globalThis.fetch;
@@ -125,11 +129,16 @@ export function startLogin(
     const cloudState = await registerState(fetcher);
     if (cloudState !== undefined) {
       return {
-        authorizeUrl: buildAuthorizeUrl({ state: cloudState, challenge, redirectUri: CLOUD_REDIRECT_URI }),
+        authorizeUrl: openUrl(buildAuthorizeUrl({ state: cloudState, challenge, redirectUri: CLOUD_REDIRECT_URI })),
         redirectUri: CLOUD_REDIRECT_URI,
         waitForCode: () =>
           pollAuthorizationCode(fetcher, cloudState, pollIntervalMs, deadline, () => stopped),
       };
+    }
+
+    /** 本次登录要交给浏览器的地址：换账号时先绕一跳登出。 */
+    function openUrl(loginPageUrl: string): string {
+      return options.switchAccount === true ? accountSwitchUrl(loginPageUrl) : loginPageUrl;
     }
 
     // 路线 B 的 state 登记失败（网络错误或非 2xx）→ 本机回环接住 ?code=。
@@ -142,7 +151,7 @@ export function startLogin(
     }
     const state = randomBytes(16).toString('hex');
     return {
-      authorizeUrl: buildAuthorizeUrl({ state, challenge, redirectUri: loopback.redirectUri }),
+      authorizeUrl: openUrl(buildAuthorizeUrl({ state, challenge, redirectUri: loopback.redirectUri })),
       redirectUri: loopback.redirectUri,
       waitForCode: loopback.waitForCode,
     };
@@ -504,6 +513,27 @@ function buildAuthorizeUrl(input: AuthorizeInput): string {
   });
   const inner = AUTH_BASE + AUTHORIZE_PATH + '?' + params.toString();
   return LOGIN_PAGE + '?service=' + encodeURIComponent(inner);
+}
+
+/**
+ * 把「直接打开授权页」换成「先登出、再打开授权页」。
+ *
+ * 为什么必须多绕这一跳：华为云 IAM 的 SSO 会话是浏览器 Cookie（`IAMIdentity` 与
+ * CAS 票据），`authorize` 页只要发现它还活着就直接签一张授权码，连账号都不问。
+ * 于是「登录第二个账号」永远拿回第一个账号 —— 现象一模一样地复现在任何浏览器上。
+ * 想换人，只能让 IAM 自己把会话清掉，再用同一个 `service` 走回来：
+ *
+ * `id1.cloud.huawei.com/AMW/logout?service=<authui/logout?service=<登录页>>`
+ *
+ * 这正是 IAM 登录页自己 `logout()` 拼的链（`app.bundle.js`），逐跳 302 之后最终停在
+ * 登录页 —— 此时会话已清空，用户可以用另一个账号登录，授权码照旧回到原 redirect_uri。
+ *
+ * @param authorizeUrl - {@link buildAuthorizeUrl} 产出的登录页地址。
+ * @returns 先清会话、再回到同一授权流程的地址。
+ */
+export function accountSwitchUrl(authorizeUrl: string): string {
+  const inner = AUTHUI_LOGOUT_URL + '?service=' + encodeURIComponent(authorizeUrl);
+  return CAS_LOGOUT_URL + '?service=' + encodeURIComponent(inner);
 }
 
 /**

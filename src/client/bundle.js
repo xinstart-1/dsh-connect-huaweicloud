@@ -205,10 +205,13 @@
     loginLabel: '浏览器登录',
     loginHint: '打开华为云授权页，登录完成后自动记录这个账号。不装客户端也能用。',
     loginAdd: '登录添加账号',
+    loginSwitch: '换账号登录',
+    loginSwitchHint: '先退出当前华为云会话，再打开授权页——不加这一步，浏览器会直接复用上一个账号。',
     loginSync: '同步本机客户端',
     loginCancel: '取消登录',
     loginPreparing: '正在准备登录…',
     loginAwaiting: '请在浏览器里完成华为云登录。没有自动打开？点下面的链接。',
+    loginSwitchAwaiting: '已退出上一个华为云账号，请在浏览器里登录要添加的那个账号。',
     loginExchanging: '已拿到授权，正在换取凭据…',
     loginDone: '登录成功。',
     loginFailed: '登录失败：{message}',
@@ -306,10 +309,13 @@
     loginLabel: 'Browser sign-in',
     loginHint: 'Opens the Huawei Cloud authorization page and records the account once you finish. Works without the client.',
     loginAdd: 'Sign in to add account',
+    loginSwitch: 'Sign in to another account',
+    loginSwitchHint: 'Signs out of the current Huawei Cloud session first; without that the browser reuses the last account.',
     loginSync: 'Sync client',
     loginCancel: 'Cancel sign-in',
     loginPreparing: 'Preparing sign-in…',
     loginAwaiting: 'Finish signing in to Huawei Cloud in the browser. Not opened automatically? Use the link below.',
+    loginSwitchAwaiting: 'Signed out of the previous Huawei Cloud account. Sign in with the one you want to add.',
     loginExchanging: 'Authorization received, exchanging for credentials…',
     loginDone: 'Signed in.',
     loginFailed: 'Sign-in failed: {message}',
@@ -769,7 +775,7 @@
         var active = isLoginActive(view);
         var text;
         if (view.phase === 'preparing') text = t('loginPreparing');
-        else if (view.phase === 'awaiting-user') text = t('loginAwaiting');
+        else if (view.phase === 'awaiting-user') text = view.switchAccount === true ? t('loginSwitchAwaiting') : t('loginAwaiting');
         else if (view.phase === 'exchanging') text = t('loginExchanging');
         else if (view.phase === 'done') text = t('loginDone');
         else if (view.phase === 'cancelled') text = t('loginCancelled');
@@ -1106,13 +1112,15 @@
             h(Row, {
               key: 'login',
               label: t('loginLabel'),
-              hint: t('loginHint'),
+              hint: accounts.length === 0 ? t('loginHint') : t('loginSwitchHint'),
               aside: h('button', {
                 type: 'button',
                 className: 'dshc-btn',
                 disabled: busy || isLoginActive(login),
-                onClick: function () { void run('login-start', {}); }
-              }, busy ? t('working') : t('loginAdd'))
+                // 已经有账号时默认按「换账号」走：华为云 SSO 会话还在，不先登出的话
+                // 授权页会直接复用上一个账号，用户看到的永远是同一个人。
+                onClick: function () { void run('login-start', { switchAccount: accounts.length > 0 }); }
+              }, busy ? t('working') : accounts.length === 0 ? t('loginAdd') : t('loginSwitch'))
             }),
             h(LoginStatus, {
               key: 'status',

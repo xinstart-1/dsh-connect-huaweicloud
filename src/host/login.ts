@@ -16,7 +16,7 @@ import type { LoginErrorCode, LoginPhase, LoginSessionView, StsCredential } from
 /** 开始一次登录需要的东西。 */
 export interface LoginDeps {
   /** 起一次浏览器登录；由 `auth/oauth.ts` 提供。 */
-  readonly start: () => {
+  readonly start: (options: { switchAccount: boolean }) => {
     readonly authorizeUrl: Promise<string>;
     readonly result: Promise<StsCredential>;
     cancel(): void;
@@ -33,7 +33,7 @@ export interface LoginDeps {
 /** 登录管理器。 */
 export interface LoginManager {
   /** 开始一次登录；已有进行中的会话时返回它当前的视图（不重开）。 */
-  start(): Promise<LoginSessionView>;
+  start(options?: { switchAccount?: boolean }): Promise<LoginSessionView>;
   /** 读当前相位。 */
   status(): LoginSessionView;
   /** 取消；幂等。 */
@@ -72,7 +72,7 @@ export function createLoginManager(deps: LoginDeps): LoginManager {
   };
 
   return {
-    async start() {
+    async start(options = {}) {
       if (disposed) return set({ phase: 'failed', message: '插件已卸载', errorCode: 'cancelled' });
       // 已有会话在跑：不重开，返回当前相位（界面靠它判断要不要继续轮询）。
       if (view.phase === 'preparing' || view.phase === 'awaiting-user' || view.phase === 'exchanging') {
@@ -80,12 +80,12 @@ export function createLoginManager(deps: LoginDeps): LoginManager {
       }
 
       const startedAtMs = now();
-      view = { phase: 'preparing', startedAtMs };
+      view = { phase: 'preparing', startedAtMs, switchAccount: options.switchAccount === true };
       cancelCurrent = undefined;
 
       let session: ReturnType<LoginDeps['start']>;
       try {
-        session = deps.start();
+        session = deps.start({ switchAccount: options.switchAccount === true });
       } catch (error) {
         deps.warn(`启动登录失败：${error instanceof Error ? error.message : String(error)}`);
         return finish('failed', {

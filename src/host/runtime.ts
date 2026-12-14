@@ -440,7 +440,9 @@ export function createRuntime(options: RuntimeOptions): Runtime {
         }
 
         case 'login-start': {
-          const view = await options.login.start();
+          // `switchAccount: true` 走「先登出再登录」：不带上它，浏览器里的华为云会话
+          // 会让授权页直接复用上一个账号（用户看到的就是「还是同一个人」）。
+          const view = await options.login.start({ switchAccount: boolOf(body, 'switchAccount') === true });
           await refreshCatalog();
           return {
             ok: view.phase !== 'failed',

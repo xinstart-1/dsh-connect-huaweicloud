@@ -163,7 +163,7 @@ export async function apply(ctx: Context, rawConfig: HuaweiCloudConfig): Promise
   const studio = createStudioReader({ readSession: () => readLocalSession(), warn });
 
   const login = createLoginManager({
-    start: () => startLogin(),
+    start: (loginOptions) => startLogin({ switchAccount: loginOptions.switchAccount }),
     adopt: async (credential) => {
       const account = await accounts.adopt(credential);
       // 新登录的账号默认勾进池：用户点「登录」的意图就是「我要用它」。

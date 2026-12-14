@@ -176,6 +176,8 @@ export interface LoginSessionView {
   readonly message?: string;
   /** 失败分类码，界面据此给建议。 */
   readonly errorCode?: LoginErrorCode;
+  /** 这次登录是「换账号」模式：打开浏览器前先清掉华为云 SSO 会话。 */
+  readonly switchAccount?: boolean;
   readonly startedAtMs: number;
 }
 
