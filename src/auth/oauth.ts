@@ -401,6 +401,8 @@ export function normalizeToken(json: unknown, dpopPrivateJwk: DpopJwk): StsCrede
     pickString(profile, 'principal_urn') ||
     pickString(profile, 'user_id') ||
     pickString(profile, 'account_id');
+  // 展示名：user_profile 的 user_name / display_name / nickname（有谁用谁）。
+  const profileName = pickString(profile, 'user_name', 'display_name', 'nickname');
   return {
     accessKeyId,
     secretAccessKey,
@@ -410,6 +412,7 @@ export function normalizeToken(json: unknown, dpopPrivateJwk: DpopJwk): StsCrede
     refreshToken: pickString(root, 'refresh_token', 'RefreshToken'),
     dpopPrivateJwk,
     domainId,
+    ...(profileName === '' ? {} : { userName: profileName }),
   };
 }
 

@@ -14,7 +14,7 @@
 export const PROVIDER = 'officeace';
 
 /** 插件版本号（卡片与日志显示）。与 `package.json` 的 `version` 一致，由 gate 校验。 */
-export const VERSION = '0.0.26';
+export const VERSION = '0.0.40';
 
 /** 设置页命名空间。 */
 export const SETTINGS_NS = 'officeace';
@@ -47,6 +47,12 @@ export const STS_TOKEN_URL = 'https://sts.cn-north-4.myhuaweicloud.com/v1/oauth2
  * 见 `auth/sign.ts` 的 `signHuaweiV11()`。
  */
 export const OA_SUBSCRIPTION_URL = 'https://officeace.cn-southwest-2.huaweicloud-agentarts.com/v1/subscription';
+
+/** 每日签到（每日签到有礼 100 积分）：订阅面上再走一段 `/bonus/claim`，V11 签名，幂等。 */
+export const BONUS_CLAIM_URL = OA_SUBSCRIPTION_URL + '/bonus/claim';
+
+/** 自动签到的后台巡检间隔：跨天 10 分钟内就能把当天的签到领了，不必等一次对话。 */
+export const CHECKIN_TICK_MS = 10 * 60 * 1000;
 
 /** 华为云 IAM 基址。 */
 export const AUTH_BASE = 'https://auth.huaweicloud.com';

@@ -74,6 +74,8 @@ export interface AccountsDeps {
   refreshSts: (credential: StsCredential) => Promise<StsCredential>;
   fetchGateway: (credential: StsCredential) => Promise<GatewayCredential | undefined>;
   warn: (message: string) => void;
+  /** 续期成功后的旁路动作（自动签到）；失败不影响续期结果，续期实现里已兜住。 */
+  afterRenew?: (account: StoredAccount) => Promise<void>;
 }
 
 /** 账号运行时。 */
@@ -84,6 +86,8 @@ export interface Accounts {
   adopt(credential: StsCredential): Promise<StoredAccount>;
   /** 取一个账号的网关凭据；STS 临期时先续期（单飞）。 */
   gatewayOf(id: string): Promise<GatewayCredential | undefined>;
+  /** 取一个账号的新鲜 STS；临期/过期先续期（单飞），续不了时返回 undefined。 */
+  stsOf(id: string): Promise<StsCredential | undefined>;
   /** 可用性判定（过期/无凭据/冷却/停用）。 */
   usability(account: StoredAccount): Usability;
   /** 记一次失败（池记账）。 */
@@ -282,6 +286,13 @@ export function createAccounts(deps: AccountsDeps, options: AccountsOptions = {}
         await deps.vault.save({ ...account, sts: next, savedAtMs: now(), syncedAtMs: now() });
         // 续期成功证明凭据可用，之前因失败攒下的停用/冷却不该再拦它。
         enable(account.id);
+        if (deps.afterRenew !== undefined) {
+          try {
+            await deps.afterRenew({ ...account, sts: next });
+          } catch {
+            // 旁路动作（自动签到）失败不该把续期拖垮：STS 已落盘，照常返回新凭据。
+          }
+        }
         return next;
       } catch (error) {
         deps.warn(
@@ -393,12 +404,17 @@ export function createAccounts(deps: AccountsDeps, options: AccountsOptions = {}
         );
       }
 
+      // 展示名：user_profile 的 user_name 最准；没有就从身份串取 :user: 段（IAM URN
+      // 直接当名字太吵）。旧记录的 URN label 在这里顺手升级成短名。
+      const profileName = credential.userName ?? '';
+      const urnName = /:user:([^:]+)$/u.exec(accountKey)?.[1] ?? '';
+      const userName = existing?.userName !== undefined && existing.userName !== '' ? existing.userName : profileName !== '' ? profileName : urnName;
       const account: StoredAccount = {
         id,
         accountKey,
-        label: existing?.label ?? accountKey,
+        label: userName !== '' ? userName : existing?.label ?? accountKey,
         userId: existing?.userId ?? '',
-        userName: existing?.userName ?? '',
+        userName,
         origin: 'login',
         sts: credential,
         ...(gateway !== undefined ? { gateway } : {}),
@@ -445,6 +461,14 @@ export function createAccounts(deps: AccountsDeps, options: AccountsOptions = {}
         syncedAtMs: now(),
       });
       return gateway;
+    },
+
+    async stsOf(id) {
+      const account = await deps.vault.get(id);
+      if (account === undefined || account.sts === undefined) return undefined;
+      const fresh = await ensureFresh(account);
+      // 续不了（没有私钥/refresh_token）时退回现有 STS：调用方自己决定还用不用它。
+      return fresh === undefined ? account.sts : fresh.credential;
     },
 
     usability: usabilityOf,

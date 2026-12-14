@@ -100,6 +100,40 @@ export function bucketsOf(body: unknown, nowMs: number): Bucket[] {
 }
 
 /**
+ * 从 bonus_skus 里挑出「今天」的每日签到条目。
+ *
+ * 判定是**本地日期**相同：条目的 `effective_time` 就是今天的发放时刻（北京时间早上
+ * 签、UTC 存的也要换算回本地比）。客户端或别的入口签的也一样能读到 —— 这一条比
+ * 「插件自己有没有签过」更真。
+ *
+ * @param record - 已解析的订阅响应。
+ * @param nowMs - 当前时刻。
+ * @returns 今天的签到明细；没有今天的条目时 `undefined`。
+ */
+export function checkinTodayOf(record: Record<string, unknown>, nowMs: number): QuotaReading['checkinToday'] {
+  const skus = Array.isArray(record['bonus_skus']) ? record['bonus_skus'] : [];
+  for (const item of skus) {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) continue;
+    const sku = item as Record<string, unknown>;
+    const id = typeof sku['activity_id'] === 'string' ? sku['activity_id'] : '';
+    const name = typeof sku['activity_name'] === 'string' ? sku['activity_name'] : '';
+    if (!id.includes('daily-checkin') && !name.includes('签到')) continue;
+    const effectiveAt = typeof sku['effective_time'] === 'string' ? sku['effective_time'] : '';
+    if (effectiveAt === '') continue;
+    const claimedMs = Date.parse(effectiveAt);
+    if (!Number.isFinite(claimedMs)) continue;
+    if (new Date(claimedMs).toDateString() !== new Date(nowMs).toDateString()) continue;
+    const rawPoints = typeof sku['points'] === 'number' ? sku['points'] : Number(sku['points']);
+    return {
+      name: name === '' ? '每日签到' : name,
+      points: Number.isFinite(rawPoints) ? Math.round(rawPoints) : 0,
+      claimedAt: effectiveAt,
+    };
+  }
+  return undefined;
+}
+
+/**
  * 把订阅响应归一成读数。
  *
  * `total` 取全部桶的总额，`remaining` 只算没过期的桶 —— 界面上「还剩多少能花」才是
@@ -125,11 +159,13 @@ export function toCloudQuota(body: unknown, readAtMs: number): QuotaReading {
       ).find((name): name is string => typeof name === 'string' && name !== '')
     : undefined;
   const plan = skuName ?? (planId !== '' ? planId : undefined);
+  const checkin = checkinTodayOf(record, readAtMs);
   return {
     total: Math.round(total),
     used: Math.round(used),
     remaining: Math.round(remaining),
     ...(plan === undefined ? {} : { plan }),
+    ...(checkin === undefined ? {} : { checkinToday: checkin }),
     readAtMs,
   };
 }

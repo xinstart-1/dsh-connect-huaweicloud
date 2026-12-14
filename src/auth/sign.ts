@@ -52,13 +52,19 @@ export function signHuaweiRequest(options: {
     headers['X-Security-Token'] = securityToken;
   }
 
-  const entries: Array<[string, string]> = Object.entries(headers).map(([key, value]) => [
-    key.toLowerCase(),
-    String(value).trim(),
-  ]);
+  // 头名小写化后**去重**：同一语义的头出现两种大小写（例如调用方放了
+  // `x-security-token`、这里又放 `X-Security-Token`）会得到 SignedHeaders 里两个
+  // 同名项，网关判 401「Incorrect IAM authentication information」——签名算术没错，
+  // 错在头重复。后写的那一份胜出，与对象赋值语义一致。
+  const merged = new Map<string, string>();
+  for (const [key, value] of Object.entries(headers)) {
+    merged.set(key.toLowerCase(), String(value).trim());
+  }
   // Host 只能进签名，不能进实际请求头——浏览器与 undici 都禁止手设它。
-  entries.push(['host', parsed.host]);
-  entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  merged.set('host', parsed.host);
+  const entries: Array<[string, string]> = [...merged.entries()].sort((a, b) =>
+    a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0,
+  );
 
   let canonicalHeaders = '';
   const signedNames: string[] = [];
@@ -160,9 +166,19 @@ export function signHuaweiV11(options: {
 
   const scope = `${xSdkDate.slice(0, 8)}/${APIC_REGION}/${APIC_SERVICE}`;
   const stringToSign = ['V11-HMAC-SHA256', xSdkDate, scope, sha256Hex(canonicalRequest)].join('\n');
-  // 两级派生：先把 SK 与 AK 混一层，再用那一层签 stringToSign。
-  const derived = createHmac('sha256', credentials.accessKeyId).update(credentials.secretAccessKey).digest();
-  const signature = createHmac('sha256', derived).update(stringToSign).digest('hex');
+  // 两级派生（顺序不能少任何一步，少一步只会得到 APIG.0301 verify ak sk signature fail）：
+  //   1. u1 = HMAC(key=AK, msg=SK)
+  //   2. derivedKey = HMAC(key=u1, msg=scope 字节 + 0x01)，取前 32 字节的**十六进制字符串**
+  //   3. signature = HMAC(key=derivedKey 的 UTF-8 字节, msg=stringToSign)
+  // 第 2 步的 `+ 0x01` 与「转成 hex 再做键」是 V11 与 AWS SigV4 的唯一差别；
+  // 直接把 u1 当键（旧实现）会稳定 401，且错误信息不提示差在哪。
+  const u1 = createHmac('sha256', credentials.accessKeyId).update(credentials.secretAccessKey).digest();
+  const derivedKey = createHmac('sha256', u1)
+    .update(Buffer.concat([Buffer.from(scope, 'utf8'), Buffer.from([1])]))
+    .digest()
+    .subarray(0, 32)
+    .toString('hex');
+  const signature = createHmac('sha256', Buffer.from(derivedKey, 'utf8')).update(stringToSign).digest('hex');
 
   headers['Authorization'] =
     'V11-HMAC-SHA256 Credential=' +

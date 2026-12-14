@@ -54,6 +54,8 @@ export interface StsCredential {
   /** 与 refresh_token 绑定的 DPoP 私钥（JWK）。 */
   readonly dpopPrivateJwk: DpopJwk;
   readonly domainId: string;
+  /** 登录者的展示名（refresh_token user_profile 的 user_name）；没有时缺省。 */
+  readonly userName?: string;
 }
 
 /** P-256 私钥的 JWK 形态；只落自己的仓库，不进日志。 */
@@ -108,6 +110,14 @@ export interface Usability {
   readonly reason?: string;
 }
 
+/** 今天的每日签到明细（云端订阅响应的 bonus_skus）。 */
+export interface CheckinTodayView {
+  readonly name: string;
+  readonly points: number;
+  /** 领取时刻（ISO）；客户端转成本地时间显示。 */
+  readonly claimedAt?: string;
+}
+
 /** 账号额度读数（只读，不写上游）。 */
 export interface QuotaReading {
   /** 总积分；读不到时 `undefined`。 */
@@ -116,6 +126,8 @@ export interface QuotaReading {
   readonly remaining?: number;
   /** 套餐名。 */
   readonly plan?: string;
+  /** 今天的每日签到明细；云端响应里没有今天的条目时缺省。 */
+  readonly checkinToday?: CheckinTodayView;
   readonly readAtMs: number;
   /** 读取失败的原因；非空表示这次读数无效。 */
   readonly error?: string;
@@ -136,6 +148,8 @@ export interface AccountView {
   readonly usable: boolean;
   readonly reason?: string;
   readonly quota?: QuotaReading;
+  /** 今天的每日签到明细（来自额度读数）；弹窗展示用。 */
+  readonly checkinToday?: CheckinTodayView;
   readonly syncedAtMs: number;
   readonly syncError?: string;
 }
@@ -197,6 +211,19 @@ export interface ModelView {
   readonly enabled: boolean;
 }
 
+/** 一个账号今天的签到状态（输入框积分弹窗用）。 */
+export interface CheckinAccountState {
+  readonly outcome: 'claimed' | 'done' | 'failed';
+  readonly message: string;
+  readonly credit?: number;
+}
+
+/** 今天的签到汇总（按账号）；宿主内存里只留当天的记录。 */
+export interface CheckinView {
+  readonly day: string;
+  readonly accounts: Readonly<Record<string, CheckinAccountState>>;
+}
+
 /** 宿主返回给浏览器半侧的状态快照。 */
 export interface StatusSnapshot {
   readonly version: string;
@@ -212,6 +239,8 @@ export interface StatusSnapshot {
   readonly desktopDetected: boolean;
   /** 桌面端探测不到时的人话原因。 */
   readonly desktopReason?: string;
+  /** 今天的自动签到状态（按账号）；弹窗用，旧宿主没有这个字段。 */
+  readonly checkin?: CheckinView;
   /** 目录里的全部模型（勾选状态见每条的 `enabled`）；模型只来自上游，取不到就是空数组。 */
   readonly models: readonly ModelView[];
   /**

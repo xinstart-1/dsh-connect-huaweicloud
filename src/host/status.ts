@@ -11,7 +11,7 @@
  */
 
 import { VERSION } from '../constants.ts';
-import type { AccountView, ModelView, QuotaReading, StatusSnapshot, StoredAccount } from '../types.ts';
+import type { AccountView, CheckinView, ModelView, QuotaReading, StatusSnapshot, StoredAccount } from '../types.ts';
 import type { Accounts } from './accounts.ts';
 import type { LoginManager } from './login.ts';
 
@@ -34,6 +34,8 @@ export interface StatusDeps {
   /** 额度读数；`showQuota` 为 false 时不该被调用。 */
   readonly quotaOf: (id: string) => QuotaReading | undefined;
   readonly showQuota: () => boolean;
+  /** 今天的签到汇总（输入框积分弹窗用）；没实现时缺省不进快照。 */
+  readonly checkinOf?: () => CheckinView | undefined;
 }
 
 /** `createStatus` 的输入：仓库记录与缓存的探测结果由调用方传入。 */
@@ -52,6 +54,13 @@ export interface StatusInput {
  * @param deps - 需要可用性与额度。
  * @param nowMs - 当前时间（算 STS 余量）。
  */
+/** 展示名：userName 优先；旧记录的 label 是整条 IAM URN，取 :user: 段当短名。 */
+function displayLabel(account: StoredAccount): string {
+  if (account.userName !== '') return account.userName;
+  const match = /:user:([^:]+)$/u.exec(account.label);
+  return match === null ? account.label : (match[1] ?? account.label);
+}
+
 function toView(account: StoredAccount, deps: StatusDeps, nowMs: number): AccountView {
   const usability = deps.accounts.usability(account);
   const raw = account.sts?.expiresAt;
@@ -59,8 +68,15 @@ function toView(account: StoredAccount, deps: StatusDeps, nowMs: number): Accoun
   const quota = deps.showQuota() ? deps.quotaOf(account.id) : undefined;
   return {
     id: account.id,
-    label: account.label,
+    label: displayLabel(account),
     userName: account.userName,
+    // 签到明细只在读数属于今天时透出：缓存的旧读数里带的是「那天的签到」，跨天后
+    // 继续透出会把昨天的记录当成今天的「已签到」。
+    ...(quota !== undefined &&
+    quota.checkinToday !== undefined &&
+    new Date(quota.readAtMs).toDateString() === new Date(nowMs).toDateString()
+      ? { checkinToday: quota.checkinToday }
+      : {}),
     origin: account.origin,
     // import 来的没有 DPoP 私钥，续期不了；只有 login 得到的能续。
     renewable: account.sts !== undefined && account.origin !== 'import',
@@ -91,6 +107,7 @@ export function createStatus(deps: StatusDeps): (input: StatusInput) => Promise<
       ...toView(account, deps, nowMs),
       inPool: enabled.has(account.id),
     }));
+    const checkin = deps.checkinOf?.();
 
     return {
       version: VERSION,
@@ -101,6 +118,7 @@ export function createStatus(deps: StatusDeps): (input: StatusInput) => Promise<
       login: deps.login.status(),
       desktopDetected: input.desktop.installed,
       ...(input.desktop.reason === undefined ? {} : { desktopReason: input.desktop.reason }),
+      ...(checkin === undefined ? {} : { checkin }),
       models: input.models,
       /* 能力握手：浏览器半边靠它判断宿主是不是同一版。新增动作时在这里登记。 */
       features: ['toggle-model'],

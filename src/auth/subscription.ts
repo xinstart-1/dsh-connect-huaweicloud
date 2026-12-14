@@ -99,12 +99,8 @@ async function requestSigned(
   },
 ): Promise<Record<string, unknown> | undefined> {
   const { credential } = input;
-  const headers: Record<string, string> = {
-    ...input.headers,
-    'x-security-token': credential.securityToken,
-  };
-  if (credential.projectId !== '') headers['x-project-id'] = credential.projectId;
-
+  // X-Security-Token / X-Project-ID 由签名器自己补（它会小写化并入签名）。这里若再放
+  // 一份不同大小写的同义头，SignedHeaders 里就有两个同名项，网关直接 401。
   // 签名结果必须原样交给 fetch：Authorization 里的 SignedHeaders 与实际头逐字对应。
   const signed = signHuaweiRequest({
     method: input.method,
@@ -115,7 +111,7 @@ async function requestSigned(
       secretAccessKey: credential.secretAccessKey,
       securityToken: credential.securityToken,
     },
-    headers,
+    headers: input.headers,
   });
 
   try {

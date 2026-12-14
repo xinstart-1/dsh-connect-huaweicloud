@@ -252,6 +252,22 @@ describe('华为云签名', () => {
     assert.notEqual(first['Authorization'], second['Authorization']);
   });
 
+  test('同名头大小写不同只签一次（重复项会让网关 401）', () => {
+    const url = 'https://agentarts.cn-southwest-2.myhuaweicloud.com/v1/claw/client-permission-validate';
+    const headers = signHuaweiRequest({
+      method: 'GET',
+      url,
+      credentials,
+      headers: { 'x-security-token': 'TOKEN', 'content-type': 'application/json' },
+    });
+    const signedHeaders = (/SignedHeaders=([^,]+)/u.exec(headers['Authorization'] ?? '')?.[1] ?? '').split(';');
+    assert.equal(
+      new Set(signedHeaders).size,
+      signedHeaders.length,
+      `SignedHeaders 出现重复项，网关会判 401：${signedHeaders.join(';')}`,
+    );
+  });
+
   test('Basic 认证形态是 base64(appKey:appSecret)', () => {
     const value = huaweiBasicAuth('key123', 'secret456');
     assert.equal(value, 'Basic ' + Buffer.from('key123:secret456', 'utf8').toString('base64'));

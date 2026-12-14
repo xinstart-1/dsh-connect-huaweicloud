@@ -156,12 +156,28 @@
     '.dshc-warn{margin:0;font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary)}',
     '.dshc-link{color:var(--dsw-alias-link);word-break:break-all;font-size:12px}',
 
-    /* 输入框右侧的积分读数：贴着模型选择器，尺寸与它一致，只当读数不当按钮。
-       右侧留 4px，别和模型选择器粘成一坨——宿主自己在那两个槽之间还有间距。 */
-    '.dshc-credits{display:inline-flex;align-items:center;min-width:0;margin-right:4px}',
-    '.dshc-credits-btn{appearance:none;display:inline-flex;align-items:center;align-self:center;height:28px;min-width:0;max-width:220px;padding:0 6px;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;font-weight:400;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}',
+    /* 输入框这行、模型选择器紧前方的积分读数（照 WorkBuddy 的 composer credits）：
+       普通输入行文字，无边无底，悬停才显底色；12px 三级文字色，数字表格对齐。
+       WorkBuddy 的原版注释：读数是次要信息，不许和旁边可点的控件一样大声。 */
+    '.dshc-credits{display:inline-flex;align-items:center;min-width:0}',
+    '.dshc-credits-btn{appearance:none;display:inline-flex;align-items:center;align-self:stretch;min-width:0;max-width:220px;padding:2px 6px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:12px;font-weight:400;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}',
     '.dshc-credits-btn:hover{background:var(--dsw-alias-interactive-bg-hover)}',
-    '.dshc-credits-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}'
+    '.dshc-credits-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
+    '.dshc-credits-btn[data-open="true"]{background:var(--dsw-alias-interactive-bg-hover)}',
+
+    /* 积分明细弹层（照 WorkBuddy 的 composer credits panel）：fixed 定位挂在触发
+       文字下方（贴近底边时翻到上方），内容是每个账号的积分与今日签到状态。 */
+    '.dshc-credits-panel{position:fixed;z-index:1200;min-width:280px;max-width:360px;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-1);box-shadow:0 8px 24px var(--dsw-alias-border-l3);font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary);display:flex;flex-direction:column;gap:8px}',
+    '.dshc-credits-panel-title{font-weight:600;font-size:12px;line-height:18px}',
+    '.dshc-credits-list{display:flex;flex-direction:column}',
+    '.dshc-credits-row{display:flex;align-items:baseline;gap:8px;padding:6px 0;border-top:1px solid var(--dsw-alias-border-l2)}',
+    '.dshc-credits-row:first-child{border-top:0}',
+    '.dshc-credits-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.dshc-credits-num{flex:none;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary)}',
+    '.dshc-credits-checkin{flex:none;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
+    '.dshc-credits-checkin[data-tone="claimed"]{color:var(--dsw-alias-state-success-primary)}',
+    '.dshc-credits-checkin[data-tone="failed"]{color:var(--dsw-alias-state-error-primary)}',
+    '.dshc-credits-hint{margin:0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}'
   ].join('');
 
 
@@ -235,11 +251,13 @@
     groupModels: '模型',
     modelsLabel: '可用模型',
     modelsHint: '勾选要出现在 DSH 模型选择器里的模型（已勾选 {checked} / {total}），至少保留一个。',
+    modelsRefresh: '刷新模型',
+    modelsRefreshing: '正在刷新模型…',
     modelStateOn: '已启用',
     modelStateOff: '已停用',
     modelRate: '倍率 {value}（来自本机客户端控制面）',
     modelReasoning: '深度思考',
-    modelsEmpty: '目录还是空的：模型只从果办上游 /models 取，先确认「账号」里有可用账号，再回「账号」板块点「重新读取状态」。',
+    modelsEmpty: '目录还是空的：模型只从果办上游 /models 取——先确认「账号」里有可用账号，再点右上角「刷新模型」重试。',
     hostStale: 'DSH 里还跑着旧版宿主（v{version}），页面已是新版：勾选这类新动作会被它拒绝。完全退出 DSH（含托盘图标）再启动一次即可。',
 
     sectionOther: '其它',
@@ -254,8 +272,14 @@
     quotaValue: '{remaining} / {total}',
     quotaOnlyRemaining: '剩 {remaining}',
 
-    creditsPill: '果办 · {total}积分',
-    creditsPillTitle: '果办剩余积分（本机客户端读数；点开设置页的「果办」可见明细）'
+    creditsPill: '果办 · {total}',
+    creditsPillTitle: '果办剩余积分（点开看明细）',
+    checkinBadge: '已签到 +{points}',
+    checkinMissed: '未签到',
+    panelTitle: '果办 · 积分明细',
+    panelEmpty: '还没有账号：先在「设置 → 果办 OfficeAce」登录或同步。',
+    checkinNone: '今日未签到',
+    panelHint: '每天自动签到一次（幂等，不会多领）；明细见 设置 → 果办 OfficeAce。'
   };
 
   var en = {
@@ -328,11 +352,13 @@
     groupModels: 'Models',
     modelsLabel: 'Available models',
     modelsHint: 'Checked models appear in the DSH model picker ({checked}/{total} checked); keep at least one.',
+    modelsRefresh: 'Refresh models',
+    modelsRefreshing: 'Refreshing models…',
     modelStateOn: 'Enabled',
     modelStateOff: 'Disabled',
     modelRate: 'rate {value} (from the local client control plane)',
     modelReasoning: 'reasoning',
-    modelsEmpty: 'The catalog is still empty: models come only from the upstream /models call. Check that Accounts has a usable account, then press Reload status on the Accounts tab.',
+    modelsEmpty: 'The catalog is empty: models come only from the upstream /models call — make sure Accounts has a usable account, then press "Refresh models" to retry.',
     hostStale: 'DSH is still running an old host (v{version}) while the page is new, so new actions like checking models get rejected. Quit DSH completely (tray included) and start it again.',
 
     sectionOther: 'Other',
@@ -347,8 +373,14 @@
     quotaValue: '{remaining} / {total}',
     quotaOnlyRemaining: 'remaining {remaining}',
 
-    creditsPill: 'OfficeAce · {total} pts',
-    creditsPillTitle: 'Remaining OfficeAce points (read from the local client; open the OfficeAce settings page for details)'
+    creditsPill: 'OfficeAce · {total}',
+    creditsPillTitle: 'Remaining OfficeAce points (click for details)',
+    checkinBadge: 'Checked in +{points}',
+    checkinMissed: 'Not checked in',
+    panelTitle: 'OfficeAce · Credits',
+    panelEmpty: 'No accounts yet: sign in or sync in Settings → OfficeAce.',
+    checkinNone: 'Not checked in today',
+    panelHint: 'Checked in automatically once a day; see Settings → OfficeAce for details.'
   };
 
   var loader = globalThis.__ModuleLoader__;
@@ -359,6 +391,13 @@
     factory: function factory(require) {
       var React = require('react');
       var h = React.createElement;
+      // portal 用：固定定位会被带 transform 的祖先劫持成局部坐标，挂到 body 才是视口坐标。
+      var ReactDOM;
+      try {
+        ReactDOM = require('react-dom');
+      } catch (error) {
+        ReactDOM = undefined;
+      }
 
       /**
        * 注入一次样式表。
@@ -668,6 +707,17 @@
         }
         if (account.renewable !== true) {
           badges.push(h('span', { key: 'rn', className: 'dshc-badge' }, t('notRenewable')));
+        }
+        // 每日签到：云端有今天的条目就是「已签到 +N」，否则标「未签到」（照 WorkBuddy 的签到列）。
+        if (account.checkinToday !== undefined && account.checkinToday !== null) {
+          badges.push(h('span', {
+            key: 'ck',
+            className: 'dshc-badge',
+            'data-tone': 'ok',
+            title: account.checkinToday.claimedAt === undefined ? '' : String(account.checkinToday.claimedAt)
+          }, format(t('checkinBadge'), { points: String(account.checkinToday.points) })));
+        } else {
+          badges.push(h('span', { key: 'ck', className: 'dshc-badge' }, t('checkinMissed')));
         }
 
         return h('div', { className: 'dshc-row' },
@@ -1018,7 +1068,14 @@
             h(Section, {
               key: 'models',
               label: t('modelsLabel'),
-              hint: format(t('modelsHint'), { checked: checkedCount, total: models.length })
+              hint: format(t('modelsHint'), { checked: checkedCount, total: models.length }),
+              // 照 WorkBuddy 的模型板块：标题行右侧一枚「刷新模型」，按下即重拉上游目录。
+              aside: h('button', {
+                type: 'button',
+                className: 'dshc-btn',
+                disabled: busy,
+                onClick: function () { void run('refresh', {}); }
+              }, busy ? t('modelsRefreshing') : t('modelsRefresh'))
             }, modelList)
           ];
         } else {
@@ -1264,6 +1321,28 @@
         return quota.remaining;
       }
 
+      /** 侧栏图标：一个极简的方框 + 圆点，跟随主题文字色。 */
+      function SectionIcon(props) {
+        var size = props !== undefined && typeof props.size === 'number' ? props.size : 16;
+        return h('svg', {
+          width: size,
+          height: size,
+          viewBox: '0 0 16 16',
+          fill: 'none',
+          'aria-hidden': 'true'
+        },
+          h('rect', {
+            x: 1.5, y: 2.5, width: 13, height: 11, rx: 2,
+            stroke: 'currentColor', strokeWidth: 1.3
+          }),
+          h('circle', { cx: 5.5, cy: 8, r: 1.4, fill: 'currentColor' }),
+          h('path', {
+            d: 'M8.5 6.6h4M8.5 9.4h3',
+            stroke: 'currentColor', strokeWidth: 1.2, strokeLinecap: 'round'
+          })
+        );
+      }
+
       /**
        * 自己带一条轮询：设置页与这里各管各的定时器。
        *
@@ -1293,58 +1372,160 @@
         return state[0];
       }
 
+      /** 积分明细弹层：账号 / 剩余积分 / 今日签到，一行一个账号。数据来自状态快照，
+       *  与读数共用同一次轮询（useCreditsReading），不自开第二个定时器。 */
+      function CreditsPanel(props) {
+        var t = props.t;
+        var view = props.view;
+        var checkin = view !== undefined && view !== null && view.checkin !== undefined ? view.checkin : undefined;
+        return h('div', { className: 'dshc-credits-panel', 'data-dshc-credits-panel': '1', style: props.style },
+          h('div', { className: 'dshc-credits-panel-title' }, t('panelTitle')),
+          accountsOf(view).length === 0
+            ? h('p', { className: 'dshc-credits-hint' }, t('panelEmpty'))
+            : h('div', { className: 'dshc-credits-list' },
+                accountsOf(view).map(function (account) {
+                  var quota = account.quota;
+                  var state = checkin !== undefined && checkin.accounts !== undefined && checkin.accounts !== null
+                    ? checkin.accounts[account.id]
+                    : undefined;
+                  /* 签到明细以云端为准：订阅响应里今天的 daily-checkin 条目比「我们自己
+                     有没有签过」更真——客户端签了、别的入口签了，这里都显示。 */
+                  var today = account.checkinToday;
+                  var tone = today !== undefined && today !== null
+                    ? 'claimed'
+                    : state === undefined ? 'none' : state.outcome;
+                  var text;
+                  if (today !== undefined && today !== null) {
+                    var at = '';
+                    if (typeof today.claimedAt === 'string' && today.claimedAt !== '') {
+                      var when = new Date(today.claimedAt);
+                      if (!isNaN(when.getTime())) {
+                        at = ' · ' + String(when.getHours()).padStart(2, '0') + ':' + String(when.getMinutes()).padStart(2, '0');
+                      }
+                    }
+                    text = (today.name !== '' ? today.name : '每日签到') + ' +' + String(today.points) + at;
+                  } else if (state !== undefined) {
+                    text = state.message;
+                  } else {
+                    text = t('checkinNone');
+                  }
+                  return h('div', { key: account.id, className: 'dshc-credits-row' },
+                    h('span', { className: 'dshc-credits-name', title: account.id }, account.label),
+                    h('span', { className: 'dshc-credits-num' }, quota !== undefined && quota !== null && typeof quota.remaining === 'number' ? creditsText(quota.remaining) : '—'),
+                    h('span', { className: 'dshc-credits-checkin', 'data-tone': tone }, text)
+                  );
+                })
+              ),
+          h('p', { className: 'dshc-credits-hint' }, t('panelHint'))
+        );
+      }
+
       function ComposerCredits(props) {
         var t = props.t;
         var view = useCreditsReading();
         var credits = creditsOf(view);
+        var openState = React.useState(false);
+        var open = openState[0];
+        var setOpen = openState[1];
+        var rectState = React.useState(undefined);
+        var rect = rectState[0];
+        var setRect = rectState[1];
+
+        // 开着的时候：点面板/触发文字以外的地方关，Esc 也关。
+        React.useEffect(function () {
+          if (!open) return undefined;
+          var onDown = function (event) {
+            var target = event.target;
+            var hit = target !== undefined && target !== null && typeof target.closest === 'function'
+              ? target.closest('[data-dshc-credits-panel],[data-dshc-credits-pill]')
+              : null;
+            if (hit !== null) return;
+            setOpen(false);
+          };
+          var onKey = function (event) {
+            if (event.key === 'Escape') setOpen(false);
+          };
+          document.addEventListener('mousedown', onDown);
+          document.addEventListener('keydown', onKey);
+          return function () {
+            document.removeEventListener('mousedown', onDown);
+            document.removeEventListener('keydown', onKey);
+          };
+        }, [open]);
+
         if (credits === undefined) return null;
-        return h('div', { className: 'dshc-credits', 'data-officeace-credits': true },
-          h('span', { className: 'dshc-credits-btn', title: t('creditsPillTitle') },
+        return h('span', { className: 'dshc-credits', 'data-officeace-credits': true },
+          h('span', {
+            className: 'dshc-credits-btn',
+            title: t('creditsPillTitle'),
+            'data-dshc-credits-pill': '1',
+            'data-open': open ? 'true' : 'false',
+            onClick: function (event) {
+              var node = event.currentTarget;
+              if (node !== undefined && node !== null && typeof node.getBoundingClientRect === 'function') {
+                var box = node.getBoundingClientRect();
+                var flip = box.bottom + 280 > window.innerHeight;
+                setRect({
+                  left: box.left,
+                  top: flip ? undefined : box.bottom + 6,
+                  bottom: flip ? window.innerHeight - box.top + 6 : undefined
+                });
+              }
+              setOpen(!open);
+            }
+          },
             format(t('creditsPill'), { total: creditsText(credits) })
-          )
+          ),
+          open && view !== undefined
+            ? (function () {
+                var panel = h(CreditsPanel, {
+                  t: t,
+                  view: view,
+                  style: rect === undefined ? {} : { left: rect.left, top: rect.top, bottom: rect.bottom }
+                });
+                if (ReactDOM !== undefined && typeof ReactDOM.createPortal === 'function') {
+                  return ReactDOM.createPortal(panel, document.body);
+                }
+                return panel;
+              })()
+            : null
         );
       }
 
       /**
-       * 读数的门控：只在当前模型来自果办时整块渲染。
+       * 读数的门控：照 WorkBuddy 的 `ComposerCreditsGate`，严格正向——
+       * 只有**确定**本会话的模型来自果办（`providerOf(props) === PROVIDER_ID`）时才画。
        *
-       * 宿主没给 `modelSelection` 投影时照常显示 —— 「我不知道」不该等于「藏起来」。
+       * 以前的规则是「投影读不到 = 我不知道 = 照旧显示」，而**新会话还没选模型**时
+       * 宿主根本不投 `modelSelection`：于是同一个输入框里几家连接器的余额（果办 /
+       * WPS灵犀 / 小浣熊 …）全堆在一排。读不到不是「不确定」，是「这一格还没有值」，
+       * 所以这里连异常都不放行——读抛了就当不是我的。
        */
       function ComposerCreditsGate(props) {
-        var next;
-        try {
-          var projection = typeof props.useProjection === 'function' ? props.useProjection('modelSelection') : undefined;
-          if (projection !== undefined && projection !== null) {
-            next = projection.next === undefined || projection.next === null ? projection.lastUsed : projection.next;
-          }
-        } catch (error) {
-          next = undefined;
-        }
-        var provider = next === undefined || next === null ? undefined : next.provider;
-        if (provider !== undefined && provider !== PROVIDER_ID) return null;
+        if (providerOf(props) !== PROVIDER_ID) return null;
         return h(ComposerCredits, props);
       }
 
-      /** 侧栏图标：一个极简的方框 + 圆点，跟随主题文字色。 */
-      function SectionIcon(props) {
-        var size = props !== undefined && typeof props.size === 'number' ? props.size : 16;
-        return h('svg', {
-          width: size,
-          height: size,
-          viewBox: '0 0 16 16',
-          fill: 'none',
-          'aria-hidden': 'true'
-        },
-          h('rect', {
-            x: 1.5, y: 2.5, width: 13, height: 11, rx: 2,
-            stroke: 'currentColor', strokeWidth: 1.3
-          }),
-          h('circle', { cx: 5.5, cy: 8, r: 1.4, fill: 'currentColor' }),
-          h('path', {
-            d: 'M8.5 6.6h4M8.5 9.4h3',
-            stroke: 'currentColor', strokeWidth: 1.2, strokeLinecap: 'round'
-          })
-        );
+      /**
+       * 从宿主投影读「本会话当前用的是哪家 provider」。
+       *
+       * `next` 优先于 `lastUsed`：已经选了但还没发出去的选择，仍是输入框上显示的那个
+       * （外壳的 ModelDirectory.syncInputs 也是这个优先级）。
+       * 没给 API / 没值 / 读抛异常，一律 undefined（= 不知道，就不画）。
+       */
+      function providerOf(props) {
+        if (props === undefined || props === null) return undefined;
+        if (typeof props.useProjection !== 'function') return undefined;
+        var projection;
+        try {
+          projection = props.useProjection('modelSelection');
+        } catch (error) {
+          return undefined;
+        }
+        if (projection === undefined || projection === null) return undefined;
+        var next = projection.next === undefined || projection.next === null ? projection.lastUsed : projection.next;
+        if (next === undefined || next === null) return undefined;
+        return typeof next.provider === 'string' && next.provider !== '' ? next.provider : undefined;
       }
 
       /**
@@ -1413,7 +1594,9 @@
           );
         });
 
-        // 输入框右侧、模型选择器紧前方的积分读数（`果办 · 4,127积分`）。
+        // 输入框这行、模型选择器紧前方的积分读数（`果办 · 3,707`）——照 WorkBuddy 的
+        // composer credits：挂 `conversation.input.right`（order 4），组件内部按
+        // `modelSelection` 投影做 provider 门控；这是输入框上唯一一处积分读数。
         injectSlot('conversation.input.right', function () {
           return ctx.slots.register(
             {

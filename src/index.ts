@@ -17,7 +17,7 @@
 import { spawn } from 'node:child_process';
 import type { Context } from '@deepseek-ai/cordis';
 import { Config, type HuaweiCloudConfig } from './config.ts';
-import { DISPLAY_NAME, PROVIDER, SETTINGS_NS, VERSION } from './constants.ts';
+import { CHECKIN_TICK_MS, DISPLAY_NAME, PROVIDER, SETTINGS_NS, VERSION } from './constants.ts';
 import { huaweicloudHome } from './paths.ts';
 import { readState, writeState, type PluginState } from './state.ts';
 import { createVault } from './credentials/vault.ts';
@@ -30,6 +30,8 @@ import { createAccounts } from './host/accounts.ts';
 import { createLoginManager } from './host/login.ts';
 import { createQuotaReader } from './host/quota.ts';
 import { createCloudQuotaReader } from './host/cloud-quota.ts';
+import { claimDailyBonus, localDayKey } from './host/checkin.ts';
+import type { StsCredential } from './types.ts';
 import { createRatesReader } from './host/rates.ts';
 import { createStudioReader } from './host/studio.ts';
 import { createRuntime, type Runtime } from './host/runtime.ts';
@@ -112,11 +114,42 @@ export async function apply(ctx: Context, rawConfig: HuaweiCloudConfig): Promise
     pluginState = await writeState(patch, { home });
   };
 
+  /** 每日签到的一天一次去重：账号 id → 最近尝试的本地日期。内存态就够——
+   *  重启后再试一次，服务端幂等（bonus_skus 为空 = 今日已领），不会多领。 */
+  const checkinDays = new Map<string, string>();
+  /** 今天的签到结果（输入框积分弹窗展示用）；day 字段区分跨天，旧记录不进快照。 */
+  const checkinResults = new Map<string, { day: string; outcome: 'claimed' | 'done' | 'failed'; message: string; credit?: number }>();
+  const info = (message: string): void => {
+    ctx.logger.info(`[${String(name)}] ${message}`);
+  };
+  /** 一天一次的自动签到；照 WorkBuddy：先去重再领，服务端幂等兜底。 */
+  const maybeCheckin = async (accountId: string, credential: StsCredential | undefined): Promise<void> => {
+    if (credential === undefined) return;
+    const day = localDayKey();
+    if (checkinDays.get(accountId) === day) return;
+    checkinDays.set(accountId, day);
+    const result = await claimDailyBonus(credential);
+    checkinResults.set(accountId, {
+      day,
+      outcome: result.outcome,
+      message: result.message,
+      ...(result.outcome === 'claimed' && result.credit > 0 ? { credit: result.credit } : {}),
+    });
+    if (result.outcome === 'failed') {
+      warn(`签到账号 ${accountId} 失败：${result.message}`);
+      return;
+    }
+    const extra = result.outcome === 'claimed' && result.credit > 0 ? `（+${String(result.credit)}）` : '';
+    info(`签到账号 ${accountId}：${result.message}${extra}`);
+  };
+
   const accounts = createAccounts({
     vault,
     probe: () => probeDesktop(),
     refreshSts: (credential) => refreshSts(credential),
     fetchGateway: (credential) => fetchGateway(credential),
+    // STS 续期成功 = 凭据新鲜 = 顺手把当天签到领了（同一天内第二次会被去重）。
+    afterRenew: (account) => maybeCheckin(account.id, account.sts),
     warn,
   });
 
@@ -137,6 +170,8 @@ export async function apply(ctx: Context, rawConfig: HuaweiCloudConfig): Promise
       if (!pluginState.enabledAccounts.includes(account.id)) {
         await saveState({ enabledAccounts: [...pluginState.enabledAccounts, account.id] });
       }
+      // 登录后当天首次签到（幂等；失败只记一行，不拖登录收尾）。
+      void maybeCheckin(account.id, credential).catch(() => undefined);
     },
     openBrowser,
     warn,
@@ -154,6 +189,19 @@ export async function apply(ctx: Context, rawConfig: HuaweiCloudConfig): Promise
   const buildStatus = createStatus({
     accounts,
     login,
+    checkinOf: () => {
+      const day = localDayKey();
+      const accounts: Record<string, { outcome: 'claimed' | 'done' | 'failed'; message: string; credit?: number }> = {};
+      for (const [id, value] of checkinResults) {
+        if (value.day !== day) continue;
+        accounts[id] = {
+          outcome: value.outcome,
+          message: value.message,
+          ...(value.credit === undefined ? {} : { credit: value.credit }),
+        };
+      }
+      return { day, accounts };
+    },
     listAccounts: () => vault.list(),
     readState: () => pluginState,
     desktop: () => runtime?.desktop() ?? { installed: false, reason: 'desktop-missing' },
@@ -282,6 +330,29 @@ export async function apply(ctx: Context, rawConfig: HuaweiCloudConfig): Promise
     }, 0);
     timer.unref?.();
   }
+
+  // 5.5 自动签到（照 WorkBuddy 的「每天自动签到」）：后台每 10 分钟巡检一次，跨天后
+  // 给勾选进池的账号把当天的签到领了——之前只挂启动/登录/续期三个触发点，过了午夜
+  // 不发请求就永远轮不到新的一天，面板里就「看不到签到」。幂等：同一天内重复巡检会被
+  // maybeCheckin 的日期键挡住，服务端再兜一层。
+  const runDailyCheckin = (): void => {
+    if (disposed) return;
+    void (async () => {
+      const stored = await vault.list();
+      for (const account of stored) {
+        if (account.sts === undefined) continue;
+        if (!pluginState.enabledAccounts.includes(account.id)) continue;
+        // STS 过期也先续期再签（stsOf 单飞）——保证每个巡检日必有一次尝试与记录。
+        const credential = await accounts.stsOf(account.id).catch(() => undefined);
+        await maybeCheckin(account.id, credential);
+      }
+    })().catch(() => undefined);
+  };
+  const checkinFirst = setTimeout(runDailyCheckin, 0);
+  checkinFirst.unref?.();
+  const checkinTimer = setInterval(runDailyCheckin, CHECKIN_TICK_MS);
+  checkinTimer.unref?.();
+  ctx.effect(() => () => clearInterval(checkinTimer));
 
   // 6. 配置变化：重新解析登录态与目录。
   const offUpdate = (

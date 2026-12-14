@@ -349,7 +349,14 @@ function createPreviewRuntime(snapshot) {
         hooks.effects = [];
         markup = renderToString(
           h('div', { className: 'dshc-demo-row' },
-            entry.component({ t: translate }),
+            // 门控要读宿主的 modelSelection 投影：这里给一个「已选中果办模型」的替身，
+            // 否则新门控（投影缺失就不画）在预览里永远渲染空。
+            entry.component({
+              t: translate,
+              useProjection: function () {
+                return { next: { provider: 'officeace', model: 'deepseek-v4.1-flash' } };
+              },
+            }),
             h('div', { className: 'dshc-demo-model' }, 'DeepSeek-V4.1-Flash-1017 · 0.18x')
           )
         );
@@ -549,8 +556,8 @@ if (invokedDirectly) {
       console.error(`输入框读数注册到了 ${String(runtime.composerOptions?.name)}，应为 conversation.input.right`);
       process.exit(1);
     }
-    if (!composer.includes('dshc-credits') || !composer.includes('积分')) {
-      console.error('输入框读数没有渲染出「果办 · N积分」：快照里读不到剩余积分，或缺了这段模板');
+    if (!composer.includes('dshc-credits') || !composer.includes('果办 · ')) {
+      console.error('输入框读数没有渲染出「果办 · N」：快照里读不到剩余积分，或缺了这段模板');
       process.exit(1);
     }
     const missingComposer = [...composer.matchAll(/class="([^"]*)"/gu)]
@@ -563,7 +570,7 @@ if (invokedDirectly) {
     }
     console.log(
       `ok   preview-ui：${String(PREVIEW_TABS.length)} 个板块、${String(used.size)} 个类名、` +
-        `输入框读数「果办 · N积分」已渲染、CSS ${String(css.length)} 字节`,
+        `输入框读数「果办 · N」已渲染、CSS ${String(css.length)} 字节`,
     );
   } else if (process.argv.includes('--composer')) {
     // 只验输入框旁那一行读数：先确认槽位真的注册了，再确认它渲染出了可点的内容。
