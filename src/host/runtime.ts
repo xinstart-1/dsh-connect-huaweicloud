@@ -168,7 +168,14 @@ export function withCoefficients(models: readonly GatewayModel[], rates: Readonl
  */
 export function withClientCatalog(
   models: readonly GatewayModel[],
-  clientModels: readonly { readonly id: string; readonly displayName?: string }[],
+  clientModels: readonly {
+    readonly id: string;
+    readonly displayName?: string;
+    readonly contextLength?: number;
+    readonly reasoningLevels?: readonly { readonly effort: string }[];
+    readonly defaultReasoningLevel?: string;
+    readonly supportsImage?: boolean;
+  }[],
 ): readonly GatewayModel[] {
   if (clientModels.length === 0) return models;
   const byId = new Map(models.map((entry) => [entry.id.trim(), entry]));
@@ -177,7 +184,20 @@ export function withClientCatalog(
     const model = byId.get(item.id.trim());
     if (model === undefined) continue;
     // 客户端清单的 `displayName` 是它下拉框里印的那句，优先于其它来源。
-    kept.push(item.displayName === undefined ? model : { ...model, displayName: item.displayName });
+    const next: GatewayModel = {
+      ...model,
+      ...(item.displayName === undefined ? {} : { displayName: item.displayName }),
+      // 客户端给的窗口是精确 token（`glm-5.2` = 196608），能力表只给 `198K` 这种四舍五入的标签。
+      ...(item.contextLength === undefined
+        ? {}
+        : { contextWindow: item.contextLength, contextFromStudio: true, contextFromClient: true }),
+      ...(item.reasoningLevels === undefined
+        ? {}
+        : { reasoningLevels: item.reasoningLevels.map((level) => level.effort) }),
+      ...(item.defaultReasoningLevel === undefined ? {} : { defaultReasoningLevel: item.defaultReasoningLevel }),
+      ...(item.supportsImage === true ? { supportsImages: true } : {}),
+    };
+    kept.push(next);
   }
   return kept.length > 0 ? kept : models;
 }

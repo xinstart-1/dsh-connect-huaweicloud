@@ -126,10 +126,10 @@ function demoSnapshot(nowMs, version, stale = false) {
     models: [
       { id: 'deepseek-v4.1-flash', name: 'deepseek-v4.1-flash', displayName: 'DeepSeek-V4.1-Flash', enabled: true, coefficient: 0.18, contextWindow: 1048576, supportsReasoning: true },
       { id: 'deepseek-v4-pro', name: 'deepseek-v4-pro', displayName: 'DeepSeek-V4-Pro', enabled: true, contextWindow: 600000, contextWindowOverride: 600000, contextWindowDefault: 1048576 },
-      { id: 'glm-5.3', name: 'glm-5.3', displayName: 'GLM-5.3', enabled: false, coefficient: 0.79, contextWindow: 1048576, supportsReasoning: true },
+      { id: 'glm-5.3', name: 'glm-5.3', displayName: 'GLM-5.3', enabled: false, coefficient: 0.79, contextWindow: 1048576, supportsReasoning: true, reasoningLevels: ['low', 'high', 'max'], defaultReasoningLevel: 'low' },
       { id: 'kimi-k3', name: 'kimi-k3', enabled: true, contextWindow: 262144 },
       { id: 'deepseek-v4.1-flash-vl', name: 'deepseek-v4.1-flash-vl', enabled: false, contextWindow: 202752 },
-      { id: 'glm-5.2', name: 'glm-5.2', enabled: true },
+      { id: 'glm-5.2', name: 'glm-5.2', enabled: true, contextWindow: 196608, reasoningLevels: ['high', 'max'], defaultReasoningLevel: 'max' },
     ],
     ...(stale ? {} : { features: ['toggle-model'] }),
   };
@@ -380,26 +380,37 @@ const escapeHtml = (value) =>
   String(value).replace(/&/gu, '&amp;').replace(/</gu, '&lt;').replace(/>/gu, '&gt;');
 const escapeAttr = (value) => String(value).replace(/&/gu, '&amp;').replace(/"/gu, '&quot;');
 
-function renderToString(node) {
+function renderToString(node, selectedValue) {
   if (node === null || node === undefined || node === true || node === false) return '';
   if (typeof node === 'string' || typeof node === 'number') return escapeHtml(node);
-  if (Array.isArray(node)) return node.map(renderToString).join('');
+  if (Array.isArray(node)) return node.map((child) => renderToString(child, selectedValue)).join('');
 
   const { type, props, children } = node;
   const kids = children.length > 0 ? children : props.children === undefined ? [] : [props.children];
 
-  if (type === Fragment) return kids.map(renderToString).join('');
+  if (type === Fragment) return kids.map((child) => renderToString(child, selectedValue)).join('');
   if (typeof type === 'function') {
-    return renderToString(type({ ...props, children: kids.length === 1 ? kids[0] : kids }));
+    return renderToString(type({ ...props, children: kids.length === 1 ? kids[0] : kids }), selectedValue);
   }
 
+  // `<select value=…>` 在真 React 里写的是 DOM 属性；静态 HTML 里 value 属性对 select
+  // 不起作用，必须给命中的 <option> 加 selected，否则预览永远显示第一项。
+  const isSelect = type === 'select';
+  const nextSelected = isSelect && props.value !== undefined ? String(props.value) : selectedValue;
   const attributes = Object.keys(props)
     .filter((name) => name !== 'children')
     .map((name) => renderAttr(name, props[name]))
     .join('');
-  const inner = kids.map(renderToString).join('');
-  if (VOID_TAGS.has(type)) return `<${type}${attributes}>`;
-  return `<${type}${attributes}>${inner}</${type}>`;
+  const selected = type === 'option' && optionIsSelected(props, nextSelected) ? ' selected' : '';
+  const inner = kids.map((child) => renderToString(child, nextSelected)).join('');
+  if (VOID_TAGS.has(type)) return `<${type}${attributes}${selected}>`;
+  return `<${type}${attributes}${selected}>${inner}</${type}>`;
+}
+
+/** `<option>` 在 select 里被选中时补一个 `selected`（静态 HTML 没有受控组件）。 */
+function optionIsSelected(props, selectedValue) {
+  if (selectedValue === undefined || props.value === undefined) return false;
+  return String(props.value) === selectedValue;
 }
 
 function renderAttr(name, value) {

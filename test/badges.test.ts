@@ -145,25 +145,24 @@ test('客户端清单形状不对 → 空数组（调用方退回网关全量，
   assert.deepEqual(parseClientModels({ models: [{ id: 'x' }] }), [], 'models 是模型广场的形状，不是客户端清单');
 });
 
-test('思考档位菜单只列上游真有的三档：Off / Medium / High', () => {
-  // 用户要求「完全按照上游来，low 没有就不需要加」。pi-ai 在元数据层面无条件显示
-  // minimal / low（models.js），所以菜单最终由 adapter 的 modelInfo 包装层决定，
-  // 这一层给的就是上游真实的三档。
+test('思考档位菜单是 harness 那四档：关 / 低 / 中 / 高', () => {
+  // 用户要求「思考程度对应 harness 自带档位」。pi-ai 在元数据层面无条件显示
+  // minimal / low（models.js），所以菜单最终由 adapter 的 modelInfo 包装层决定。
   assert.deepEqual(
     UPSTREAM_EFFORTS.map((effort) => effort.name),
-    ['Off', 'Medium', 'High'],
-    '不能出现 Low / Minimal / Xhigh / Max / Default',
+    ['关', '低', '中', '高'],
+    '不能出现 Minimal / Xhigh / Max / Default',
   );
   assert.deepEqual(
     UPSTREAM_EFFORTS.map((effort) => effort.id),
-    ['off', 'balanced', 'extreme'],
-    'id 就是最终发出去的 reasoning_effort',
+    ['off', 'low', 'medium', 'high'],
+    'id 就是 harness 档位名，具体上游 effort 由 applyThinkingGear 按模型声明落地',
   );
 });
 
 test('upstreamEfforts 只替换声明了 reasoning 的模型', () => {
   const reasoning = upstreamEfforts({ reasoning: { efforts: [{ id: 'minimal', name: 'Minimal' }] } });
-  assert.deepEqual(reasoning?.map((effort) => effort.id), ['off', 'balanced', 'extreme'], 'pi 的七档被换成三档');
+  assert.deepEqual(reasoning?.map((effort) => effort.id), ['off', 'low', 'medium', 'high'], 'pi 的七档被换成四档');
 
   assert.equal(upstreamEfforts({}), undefined, '非推理模型不该被塞进三档菜单');
 });
@@ -174,9 +173,12 @@ test('GEAR_BY_LEVEL 只负责元数据层：删掉 xhigh / max，其余档位有
   assert.equal(GEAR_BY_LEVEL.xhigh, null, 'xhigh 设 null 才能从元数据层去掉');
   assert.equal(GEAR_BY_LEVEL.max, null, 'max 同理');
   assert.equal(GEAR_BY_LEVEL.off, 'off', 'off 不给值会让元数据层多一行 Default');
-  // minimal / low 在元数据层删不掉，只能落到关思考；菜单层会把它们整个换掉。
+  // minimal 在元数据层删不掉，只能落到关思考；菜单层会把它们整个换掉。
   assert.equal(GEAR_BY_LEVEL.minimal, 'off');
-  assert.equal(GEAR_BY_LEVEL.low, 'off');
+  // 低档现在是真档位：上游确实有 low（glm-5.3 / kimi-k3 / deepseek 都声明了）。
+  assert.equal(GEAR_BY_LEVEL.low, 'low');
+  assert.equal(GEAR_BY_LEVEL.medium, 'medium');
+  assert.equal(GEAR_BY_LEVEL.high, 'high');
 });
 
 test('客户端没开（端口全拒）→ 读数退回内置快照，选择器依然是干净清单', async () => {

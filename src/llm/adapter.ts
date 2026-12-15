@@ -13,7 +13,16 @@ import { PiAiAdapter, type PiAiAdapterOptions, type ResolvedPiAiProviderProfile 
 import { resolveRetryPolicy, type LlmModelInfo } from '@deepseek-ai/dsh-llm';
 import { createProvider, type Model, type Provider } from '@earendil-works/pi-ai';
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
-import { DISPLAY_NAME, PROVIDER, REQUEST_IMAGE_BUDGETS, STREAM_IDLE_TIMEOUT_MS, gearOf } from '../constants.ts';
+import {
+  DISPLAY_NAME,
+  PROVIDER,
+  REQUEST_IMAGE_BUDGETS,
+  STREAM_IDLE_TIMEOUT_MS,
+  THINKING_LEVEL_NAMES,
+  THINKING_LEVELS,
+  gearOf,
+  harnessLevelFor,
+} from '../constants.ts';
 import { INERT_AUTH } from './inert-auth.ts';
 import type { GatewayModel } from '../protocol/client.ts';
 
@@ -48,10 +57,11 @@ const NO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
  */
 export const GEAR_BY_LEVEL = {
   off: 'off',
+  // `minimal` 无条件显示（pi-ai 删不掉），落到「关」——果办最轻的一档就是关。
   minimal: 'off',
-  low: 'off',
-  medium: 'balanced',
-  high: 'extreme',
+  low: 'low',
+  medium: 'medium',
+  high: 'high',
   xhigh: null,
   max: null,
 } as const;
@@ -70,6 +80,7 @@ function toPiModel(info: GatewayModel, baseUrl: string): Model<'openai-completio
     contextWindow: info.contextWindow,
     maxTokens: info.maxTokens,
     reasoning,
+    // 四档对四档：pi 的档位名直接就是我们要发给上游的那四个值（见 `applyThinkingGear`）。
     ...(reasoning ? { thinkingLevelMap: { ...GEAR_BY_LEVEL } } : {}),
   };
 }
@@ -185,7 +196,22 @@ export function createHuaweiCloudAdapter(options: AdapterOptions): HuaweiCloudAd
   ): ModelInfoLike => {
     const info = baseModelInfo(...args);
     const efforts = upstreamEfforts(info);
-    return efforts === undefined ? info : { ...info, reasoning: { ...info.reasoning, efforts } };
+    if (efforts === undefined) return info;
+    // 上游自己记的默认档位（`defaultReasoningLevel`）最准；读不到就让 DSH 用模型默认。
+    const modelId = typeof (args as readonly unknown[])[2] === 'string' ? String((args as readonly unknown[])[2]) : undefined;
+    const entry = modelId === undefined ? undefined : options.catalog().find((row) => row.id === modelId);
+    const declared = entry?.reasoningLevels ?? [];
+    const upstreamDefault = entry?.defaultReasoningLevel;
+    const defaultEffort =
+      upstreamDefault === undefined ? undefined : harnessLevelFor(upstreamDefault, declared);
+    return {
+      ...info,
+      reasoning: {
+        ...info.reasoning,
+        efforts,
+        ...(defaultEffort === undefined ? {} : { defaultEffort }),
+      },
+    };
   };
 
   /**
@@ -235,11 +261,10 @@ export function catalogName(model: GatewayModel): string {
  * `id` 就是请求里最终发出去的 `reasoning_effort` 值（见 `protocol/client.ts` 的
  * `applyThinkingGear`），`name` 是菜单上显示的名字。
  */
-export const UPSTREAM_EFFORTS = [
-  { id: 'off', name: 'Off' },
-  { id: 'balanced', name: 'Medium' },
-  { id: 'extreme', name: 'High' },
-] as const;
+export const UPSTREAM_EFFORTS = THINKING_LEVELS.map((level) => ({
+  id: level,
+  name: THINKING_LEVEL_NAMES[level],
+}));
 
 /**
  * 把 pi-ai 摊出来的档位列表换成上游真实的三档。
@@ -251,6 +276,7 @@ export const UPSTREAM_EFFORTS = [
  */
 export function upstreamEfforts(info: {
   reasoning?: { efforts: readonly { id: string; name: string }[]; defaultEffort?: string };
+  id?: string;
 }): readonly { id: string; name: string }[] | undefined {
   if (info.reasoning === undefined) return undefined;
   return UPSTREAM_EFFORTS.map((effort) => ({ id: effort.id, name: effort.name }));

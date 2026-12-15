@@ -42,6 +42,29 @@ export interface ClientModel {
   readonly displayName?: string;
   /** 客户端里这条是否启用（用户可能自己关掉过）。 */
   readonly enabled: boolean;
+  /**
+   * 客户端自己给的上下文窗口（token）。
+   *
+   * 比 `maas-studio-models` 的 `1M` / `198K` 标签更准：那边是四舍五入的人话，
+   * 这里是客户端真正用来算预算的数字（`glm-5.2` 是 196608，不是 198×1024）。
+   */
+  readonly contextLength?: number;
+  /**
+   * 客户端为这个模型提供的思考档位（上游原文，`low` / `high` / `max`）。
+   *
+   * 空数组表示上游没给档位（不推理的模型），缺省表示没读到 —— 两者都不该被猜成三档。
+   */
+  readonly reasoningLevels?: readonly ReasoningLevel[];
+  /** 客户端记的默认档位；缺省表示上游没声明。 */
+  readonly defaultReasoningLevel?: string;
+  /** 客户端声明这个模型能收图。 */
+  readonly supportsImage?: boolean;
+}
+
+/** 上游一个思考档位：`effort` 是请求里真正发出去的值，`description` 是果办自己的说明。 */
+export interface ReasoningLevel {
+  readonly effort: string;
+  readonly description?: string;
 }
 
 /** 目录读取器。 */
@@ -106,6 +129,48 @@ export function parseStudioModels(body: unknown): ReadonlyMap<string, StudioMode
   return result;
 }
 
+/** 取一个有限正数；字符串形态只认纯数字，别的一律当没有读数。 */
+function positiveNumber(value: unknown): number | undefined {
+  const parsed =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && /^[0-9]+$/u.test(value.trim())
+        ? Number.parseInt(value.trim(), 10)
+        : Number.NaN;
+  if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
+  return Math.floor(parsed);
+}
+
+/**
+ * 解析客户端给的思考档位列表。
+ *
+ * 三条规则：
+ * 1. `effort` 非空才收（空串是上游的脏数据，发出去只会 400）；
+ * 2. 同一个小写 effort 只留第一次出现（大小写不同也算重复）；
+ * 3. 形状不对返回 `undefined`（「没读到」），空数组返回 `[]`（「读到了，确实没有档位」）——
+ *    两者在界面上意思完全不同，不能合并。
+ *
+ * @param raw - 响应里的 `reasoningLevels`。
+ * @returns 档位列表，或 `undefined`。
+ */
+export function parseReasoningLevels(raw: unknown): readonly ReasoningLevel[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const levels: ReasoningLevel[] = [];
+  for (const row of raw) {
+    if (row === null || typeof row !== 'object' || Array.isArray(row)) continue;
+    const entry = row as Record<string, unknown>;
+    const effort = typeof entry['effort'] === 'string' ? entry['effort'].trim() : '';
+    if (effort === '') continue;
+    const key = effort.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const description = typeof entry['description'] === 'string' ? entry['description'].trim() : '';
+    levels.push({ effort, ...(description === '' ? {} : { description }) });
+  }
+  return levels;
+}
+
 /**
  * 解析 `/api/maas-models` 的响应（客户端选择器的数据源）。
  *
@@ -129,7 +194,18 @@ export function parseClientModels(body: unknown): readonly ClientModel[] {
     if (id === '') continue;
     if (entry['enabled'] === false) continue;
     const name = typeof entry['displayName'] === 'string' ? entry['displayName'].trim() : '';
-    result.push({ id, ...(name === '' ? {} : { displayName: name }), enabled: true });
+    const contextLength = positiveNumber(entry['contextLength']);
+    const levels = parseReasoningLevels(entry['reasoningLevels']);
+    const defaultLevel = typeof entry['defaultReasoningLevel'] === 'string' ? entry['defaultReasoningLevel'].trim() : '';
+    result.push({
+      id,
+      ...(name === '' ? {} : { displayName: name }),
+      enabled: true,
+      ...(contextLength === undefined ? {} : { contextLength }),
+      ...(levels === undefined ? {} : { reasoningLevels: levels }),
+      ...(defaultLevel === '' ? {} : { defaultReasoningLevel: defaultLevel }),
+      ...(entry['supportsImageInput'] === true ? { supportsImage: true } : {}),
+    });
   }
   return result;
 }

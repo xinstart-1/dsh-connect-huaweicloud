@@ -10,7 +10,14 @@
  * @module dsh-connect-huaweicloud/protocol/client
  */
 
-import { CONTEXT_WINDOW, MAX_OUTPUT_TOKENS, MAAS_PATH_PREFIX, REQUEST_TIMEOUT_MS, gearOf } from '../constants.ts';
+import {
+  CONTEXT_WINDOW,
+  MAX_OUTPUT_TOKENS,
+  MAAS_PATH_PREFIX,
+  REQUEST_TIMEOUT_MS,
+  gearOf,
+  upstreamEffortFor,
+} from '../constants.ts';
 import type { GatewayCredential } from '../types.ts';
 import { huaweiBasicAuth } from '../auth/sign.ts';
 import { UpstreamError, classifyFailure } from './errors.ts';
@@ -38,6 +45,17 @@ export interface GatewayModel {
   readonly contextFromStudio?: boolean;
   /** 消费倍率（本机控制面 `model-token-rates`）；读不到就没有这一项，界面不显示。 */
   readonly coefficient?: number;
+  /**
+   * 客户端为这个模型声明的思考档位（上游原文，由轻到重）。
+   *
+   * 缺省 = 没读到（客户端没开）；空数组 = 读到了，这个模型没有档位。两者在菜单上
+   * 意思不同：前者退回通用四档，后者干脆不给档位菜单。
+   */
+  readonly reasoningLevels?: readonly string[];
+  /** 客户端记的默认档位（上游原文）。 */
+  readonly defaultReasoningLevel?: string;
+  /** 上下文窗口是否来自客户端清单（比能力表的 `1M` 标签更准）。 */
+  readonly contextFromClient?: boolean;
 }
 
 /** 各家 `/models` 里常见的上下文窗口字段名（OpenRouter / vLLM / 自建网关各有各的写法）。 */
@@ -164,7 +182,7 @@ export function clampRequestBody(body: unknown, model: GatewayModel): unknown {
   }
   // 档位模型先翻成具体模型，再按档位把思考参数写死；具体模型仍走思考档位翻译。
   if (applyModelGear(out)) return out;
-  applyThinkingGear(out);
+  applyThinkingGear(out, model);
   return out;
 }
 
@@ -211,40 +229,60 @@ export function applyModelGear(out: Record<string, unknown>): boolean {
  *
  * @param out - 就地修改的请求体。
  */
-export function applyThinkingGear(out: Record<string, unknown>): void {
+export function applyThinkingGear(out: Record<string, unknown>, model?: GatewayModel): void {
   const raw = out['reasoning_effort'];
   if (typeof raw !== 'string') return;
-  const gear = GEAR_ALIASES[raw.trim().toLowerCase()];
-  if (gear === undefined) return;
-  if (gear === 'fast') {
+  const level = raw.trim().toLowerCase();
+
+  // 档位模型（Auto / 快速 / 均衡 / 极致）：档位定义里已经写死了思考参数，这里只管翻成具体模型。
+  const gear = GEAR_ALIASES[level];
+  if (gear !== undefined) {
+    if (gear === 'fast') {
+      out['thinking'] = { type: 'disabled' };
+      delete out['reasoning_effort'];
+      return;
+    }
+    out['thinking'] = { type: 'enabled' };
+    // auto 的含义是「只开思考、强度交给上游」，所以不补 effort；其余两档才写死强度。
+    if (gear === 'auto') {
+      delete out['reasoning_effort'];
+      return;
+    }
+    out['reasoning_effort'] = gear === 'extreme' ? 'high' : 'medium';
+    return;
+  }
+
+  // harness 四档（关 / 低 / 中 / 高）：按模型自己声明的上游档位落地。
+  if (level === 'off') {
     out['thinking'] = { type: 'disabled' };
     delete out['reasoning_effort'];
     return;
   }
+  if (level !== 'low' && level !== 'medium' && level !== 'high') return;
+  const declared = model?.reasoningLevels ?? [];
+  const effort = upstreamEffortFor(level, declared);
   out['thinking'] = { type: 'enabled' };
-  // auto 的含义是「只开思考、强度交给上游」，所以不补 effort；其余两档才写死强度。
-  if (gear === 'auto') {
-    delete out['reasoning_effort'];
-    return;
-  }
-  out['reasoning_effort'] = gear === 'extreme' ? 'high' : 'medium';
+  // 模型没声明档位时把档位名原样透传：上游对 `reasoning_effort` 只做部分校验，
+  // 猜一个「它可能认」的值不如让它自己决定要不要忽略。
+  if (effort === undefined) out['reasoning_effort'] = level;
+  else out['reasoning_effort'] = effort;
 }
 
 /**
  * 档位词 → 果办四档。`auto` 只开思考不指定强度，因此不单独设 effort。
+ *
+ * 这里只留「关思考」与四个档位模型自己的词：harness 的 `low` / `medium` / `high`
+ * 不在这张表里 —— 它们要按模型声明的上游档位落地（见 `applyThinkingGear` 的后半段），
+ * 写死成 `medium` / `high` 会让只声明 `[high, max]` 的模型收到它没有的档。
  */
 const GEAR_ALIASES: Readonly<Record<string, 'fast' | 'balanced' | 'extreme' | 'auto'>> = {
-  // `off` 是 DSH 关思考那一档的原文；`fast` 是果办档位模型（快速），两者都是「关思考」。
+  // `off` / `minimal` 都是「关思考」：harness 的关档与 pi-ai 删不掉的 minimal 档。
   off: 'fast',
-  fast: 'fast',
   minimal: 'fast',
-  low: 'fast',
+  // 档位模型的词本身：`fast` 是果办档位模型（快速），`auto` 只开思考不指定强度。
+  fast: 'fast',
   balanced: 'balanced',
-  medium: 'balanced',
   extreme: 'extreme',
-  high: 'extreme',
-  xhigh: 'extreme',
-  max: 'extreme',
   auto: 'auto',
 };
 

@@ -17,7 +17,7 @@ import {
   readState,
   writeState,
 } from '../src/state.ts';
-import { withContextOverrides } from '../src/host/runtime.ts';
+import { withClientCatalog, withContextOverrides } from '../src/host/runtime.ts';
 import type { GatewayModel } from '../src/protocol/client.ts';
 
 function model(id: string, contextWindow = 1_000_000): GatewayModel {
@@ -91,4 +91,24 @@ test('写状态：只写 contextWindows 时其它开关保持不动', async () =
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+test('withClientCatalog：客户端给的精确窗口覆盖能力表的四舍五入标签', () => {
+  const merged = withClientCatalog([model('glm-5.2')], [
+    { id: 'glm-5.2', contextLength: 196_608, reasoningLevels: [{ effort: 'high' }, { effort: 'max' }], defaultReasoningLevel: 'max' },
+  ]);
+  assert.equal(merged[0]?.contextWindow, 196_608, '198K 的标签会算成 202752，客户端给的才是真值');
+  assert.equal(merged[0]?.contextFromClient, true);
+  assert.deepEqual(merged[0]?.reasoningLevels, ['high', 'max']);
+  assert.equal(merged[0]?.defaultReasoningLevel, 'max');
+});
+
+test('withClientCatalog：客户端没给窗口时保留网关读数', () => {
+  const merged = withClientCatalog([model('kimi-k3', 262_144)], [{ id: 'kimi-k3' }]);
+  assert.equal(merged[0]?.contextWindow, 262_144);
+  assert.equal(merged[0]?.contextFromClient, undefined);
+});
+
+test('withClientCatalog：空档位数组是「读到了，确实没有档位」，不是「没读到」', () => {
+  const merged = withClientCatalog([model('openpangu')], [{ id: 'openpangu', reasoningLevels: [] }]);
+  assert.deepEqual(merged[0]?.reasoningLevels, []);
 });

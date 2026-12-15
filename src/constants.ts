@@ -14,7 +14,7 @@
 export const PROVIDER = 'officeace';
 
 /** 插件版本号（卡片与日志显示）。与 `package.json` 的 `version` 一致，由 gate 校验。 */
-export const VERSION = '0.3.0';
+export const VERSION = '0.3.1';
 
 /** 设置页命名空间。 */
 export const SETTINGS_NS = 'officeace';
@@ -222,6 +222,62 @@ export const MODEL_GEARS: readonly ModelGear[] = [
   { id: 'balanced', label: '均衡', concrete: 'deepseek-v4.1-flash', thinking: true, reasoningEffort: 'medium', note: '开思考 · 中强度' },
   { id: 'extreme', label: '极致', concrete: 'glm-5.3', thinking: true, reasoningEffort: 'high', note: '开思考 · 高强度' },
 ];
+
+/**
+ * DSH 的思考档位：关 / 低 / 中 / 高。
+ *
+ * 果办自己的档位词是 `low` / `high` / `max`（模型之间还不一样：`glm-5.2` 只有 high 与 max），
+ * 直接照搬会让选择器里每个模型的行数都不一样。用户要的是「和 harness 自带档位对应」，
+ * 所以固定这四行，每个模型按自己声明的档位落到最近的那一档。
+ */
+export const THINKING_LEVELS = ['off', 'low', 'medium', 'high'] as const;
+
+/** 一个思考档位。 */
+export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
+
+/** 选择器里那四行的名字（果办是中文界面，档位名也用中文）。 */
+export const THINKING_LEVEL_NAMES: Readonly<Record<ThinkingLevel, string>> = {
+  off: '关',
+  low: '低',
+  medium: '中',
+  high: '高',
+};
+
+/**
+ * 把 harness 的一档落到模型自己声明的档位上。
+ *
+ * 按**名单位置**而不是按词义猜：声明了 `[low, high, max]` 的模型，低取第一、中取中间、
+ * 高取最后一个；只声明 `[high, max]` 的模型，低与中都落到 high —— 它没有更轻的档，
+ * 编一个 `low` 发出去只会被上游忽略或报错。
+ *
+ * @param level - harness 档位；`off` 由调用方处理（关思考不带强度）。
+ * @param declared - 模型声明的上游档位（上游原文，顺序即由轻到重）。
+ * @returns 该档要发出去的上游 effort；没有可用档位时返回 `undefined`。
+ */
+export function upstreamEffortFor(level: Exclude<ThinkingLevel, 'off'>, declared: readonly string[]): string | undefined {
+  if (declared.length === 0) return undefined;
+  if (declared.length === 1) return declared[0];
+  // 中间档取「向下取整的中点」：只声明两档（`[high, max]`）时，中与低都落到第一档，
+  // 高才落到最后一档 —— 用户选中档却拿到最强的那一档，等于悄悄加价。
+  const index = level === 'low' ? 0 : level === 'high' ? declared.length - 1 : Math.floor((declared.length - 1) / 2);
+  return declared[Math.min(index, declared.length - 1)];
+}
+
+/**
+ * 反过来：上游的某个档位最接近 harness 的哪一档（默认档位用）。
+ *
+ * @param effort - 上游原文（`low` / `high` / `max` …）。
+ * @param declared - 模型声明的档位列表。
+ * @returns harness 档位；对不上返回 `undefined`（交给 DSH 用上游默认）。
+ */
+export function harnessLevelFor(effort: string, declared: readonly string[]): ThinkingLevel | undefined {
+  const index = declared.findIndex((entry) => entry.toLowerCase() === effort.trim().toLowerCase());
+  if (index === -1) return undefined;
+  if (declared.length === 1) return 'medium';
+  if (index === 0) return 'low';
+  if (index === declared.length - 1) return 'high';
+  return 'medium';
+}
 
 /** 档位关键字 → 档位定义；非档位返回 undefined。 */
 export function gearOf(id: string): ModelGear | undefined {

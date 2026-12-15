@@ -282,7 +282,16 @@ if (problems.length === 0 && actionRoute !== undefined && statusRoute !== undefi
     problems.push('状态快照缺 contextWindowOverride / contextWindowDefault，界面显示不出默认值');
   }
   const gearRow = windowModels.find((entry) => entry.id === 'auto');
-  if (gearRow?.gear !== true) problems.push('档位行没有标 gear，界面会给它一个不该有的窗口输入框');
+  if (gearRow?.gear !== true) problems.push('档位行没有标 gear，界面会给它一个不该有的窗口下拉');
+  // 档位自己的窗口不许单独改：它跟着落地的具体模型走。
+  const gearWindowRes = fakeResponse();
+  actionRoute.handler(
+    fakeRequest({ body: JSON.stringify({ action: 'set-context-window', modelId: 'auto', contextWindow: 200000 }) }),
+    gearWindowRes,
+  );
+  await gearWindowRes.done;
+  const gearWindowReply = JSON.parse(gearWindowRes.payload);
+  if (gearWindowReply.ok !== false) problems.push('给档位单独设上下文窗口没有被拒绝');
 
   // 越界值必须被拒，且不写坏已存的覆盖。
   const badRes = fakeResponse();

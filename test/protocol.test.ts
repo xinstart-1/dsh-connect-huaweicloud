@@ -297,9 +297,29 @@ describe('思考档位下发', () => {
     assert.equal(out['reasoning_effort'], 'high');
   });
 
-  test('pi 的原生档位名也能翻成档位（low / medium / high）', () => {
-    assert.deepEqual(text({ model: 'x', reasoning_effort: 'low', messages: [] })['thinking'], { type: 'disabled' });
+  test('harness 四档：关不发强度，低/中/高按模型声明的上游档位落地', () => {
+    assert.deepEqual(text({ model: 'x', reasoning_effort: 'off', messages: [] })['thinking'], { type: 'disabled' });
+    // 桩模型没声明档位：档位名原样透传，由上游自己决定认不认。
+    assert.equal(text({ model: 'x', reasoning_effort: 'low', messages: [] })['reasoning_effort'], 'low');
     assert.equal(text({ model: 'x', reasoning_effort: 'high', messages: [] })['reasoning_effort'], 'high');
+  });
+
+  test('声明了 [low, high, max] 的模型：低→low、中→high、高→max', () => {
+    const declared = { id: 'glm-5.3', name: 'glm-5.3', contextWindow: 1_048_576, maxTokens: 131_072, supportsImages: false, reasoningLevels: ['low', 'high', 'max'] };
+    const send = (level: string): unknown =>
+      (clampRequestBody({ model: 'glm-5.3', reasoning_effort: level, messages: [] }, declared) as Record<string, unknown>)['reasoning_effort'];
+    assert.equal(send('low'), 'low');
+    assert.equal(send('medium'), 'high', '中间档取声明列表的中间项');
+    assert.equal(send('high'), 'max');
+  });
+
+  test('只声明 [high, max] 的模型（glm-5.2）：低与中都落到 high，不编一个上游没有的档', () => {
+    const declared = { id: 'glm-5.2', name: 'glm-5.2', contextWindow: 196_608, maxTokens: 131_072, supportsImages: false, reasoningLevels: ['high', 'max'] };
+    const send = (level: string): unknown =>
+      (clampRequestBody({ model: 'glm-5.2', reasoning_effort: level, messages: [] }, declared) as Record<string, unknown>)['reasoning_effort'];
+    assert.equal(send('low'), 'high');
+    assert.equal(send('medium'), 'high');
+    assert.equal(send('high'), 'max');
   });
 
   test('auto 档只开思考，不指定强度', () => {

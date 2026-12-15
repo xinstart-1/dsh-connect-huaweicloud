@@ -122,12 +122,9 @@
     '.dshc-model[data-enabled="false"] .dshc-model-name{font-weight:400;color:var(--dsw-alias-label-secondary)}',
     '.dshc-model-id{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
     '.dshc-model-state{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
-    /* 上下文窗口输入：模型行右侧那枚小数字框，宽度只够放 7 位数。 */
+    /* 上下文窗口下拉：模型行右侧那枚小选择框，宽度只够放 `500K`。 */
     '.dshc-model-window{display:flex;flex:none;align-items:center;gap:6px}',
-    '.dshc-input{flex:none;width:7.5em;font:inherit;font-size:12px;line-height:16px;padding:4px 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-primary);text-align:right;font-variant-numeric:tabular-nums}',
-    '.dshc-input::placeholder{color:var(--dsw-alias-label-tertiary)}',
-    '.dshc-input:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
-    '.dshc-input:disabled{opacity:.45;cursor:default}',
+    '.dshc-select[data-size="window"]{max-width:none;width:6.5em;text-align:center;font-variant-numeric:tabular-nums}',
 
     /* 勾选框：原生控件，只统一尺寸与主色。 */
     '.dshc-check{flex:none;width:15px;height:15px;margin:0;accent-color:var(--dsw-alias-brand-primary);cursor:pointer}',
@@ -267,8 +264,7 @@
     modelRate: '倍率 {value}（来自本机客户端控制面）',
     modelReasoning: '深度思考',
     modelsEmpty: '目录还是空的：模型只从果办上游 /models 取——先确认「账号」里有可用账号，再点右上角「刷新模型」重试。',
-    modelWindowPlaceholder: '上下文',
-    modelWindowHint: '上下文窗口（token）。改完失焦即生效；DSH 按这个数做预算。',
+    modelWindowHint: '上下文窗口：越大越吃积分。选原生 = 用果办给的完整窗口。',
     modelWindowDefault: '果办原本给的是 {value}',
     modelWindowReset: '恢复',
     modelWindowAria: '{name} 的上下文窗口（token）',
@@ -377,8 +373,7 @@
     modelRate: 'rate {value} (from the local client control plane)',
     modelReasoning: 'reasoning',
     modelsEmpty: 'The catalog is empty: models come only from the upstream /models call — make sure Accounts has a usable account, then press "Refresh models" to retry.',
-    modelWindowPlaceholder: 'Context',
-    modelWindowHint: 'Context window in tokens. Applied on blur; DSH budgets against this number.',
+    modelWindowHint: 'Context window: larger windows cost more credits. Native = the full window OfficeAce reports.',
     modelWindowDefault: 'OfficeAce reports {value}',
     modelWindowReset: 'Reset',
     modelWindowAria: 'Context window of {name} in tokens',
@@ -606,6 +601,44 @@
           return format(t('quotaOnlyRemaining'), { remaining: numberText(quota.remaining) });
         }
         return t('quotaUnknown');
+      }
+
+      /** 客户端记的窗口档位：200K / 500K / 原生。与果办客户端自己的下拉一致。 */
+      var WINDOW_TIERS = [
+        { value: 200000, label: '200K' },
+        { value: 500000, label: '500K' }
+      ];
+
+      /** 这条模型当前生效的窗口（覆盖优先，其次上游读数）。 */
+      function effectiveWindow(model) {
+        if (typeof model.contextWindow === 'number' && isFinite(model.contextWindow) && model.contextWindow > 0) {
+          return model.contextWindow;
+        }
+        return 0;
+      }
+
+      /**
+       * 下拉里给哪几档。
+       *
+       * 照果办客户端：只有比 200K 大的模型才给 200K，只有比 500K 大的才给 500K，
+       * 最后一项永远是模型自己的原生窗口 —— 给一档比原生还大的只会让上游拒绝。
+       */
+      function windowChoices(model) {
+        var current = effectiveWindow(model);
+        var native = typeof model.contextWindowDefault === 'number' && model.contextWindowDefault > 0
+          ? model.contextWindowDefault
+          : current;
+        if (native <= 0) return [];
+        var choices = [];
+        WINDOW_TIERS.forEach(function (tier) {
+          if (native > tier.value) choices.push({ value: tier.value, label: tier.label });
+        });
+        choices.push({ value: native, label: compactWindow(native) });
+        /* 手改过的值不在上面任何一档里时也要能显示：否则下拉会静默跳到第一档，
+           用户看到的「已选 200K」和他实际存的 600K 对不上。 */
+        var known = choices.some(function (choice) { return choice.value === current; });
+        if (!known && current > 0) choices.push({ value: current, label: compactWindow(current) });
+        return choices;
       }
 
       /** 上下文窗口压成 `1M` / `198K`；没有读数返回 undefined（不写「未知」占位）。 */
@@ -1074,32 +1107,33 @@
                 h('span', { className: 'dshc-model-id' }, meta.join(' · '))
               ),
               h('span', { className: 'dshc-model-state' }, enabled ? t('modelStateOn') : t('modelStateOff')),
-              /* 上下文窗口：模型行是 <div>，输入框要能独立点，不能落在 label 里。
-                 档位（Auto/快速/均衡/极致）没有自己的窗口，跟着落地的具体模型走，不给数字框。 */
+              /* 上下文窗口：照果办客户端的做法给**固定几档**（200K / 500K / 原生），
+                 而不是让用户自己填数字 —— 窗口越大会显著抬高积分消耗，几档就够选。
+                 档位（Auto/快速/均衡/极致）没有自己的窗口，跟着落地的具体模型走，不给下拉。 */
               model.gear === true ? null : h('span', { className: 'dshc-model-window' },
-                h('input', {
-                  type: 'number',
-                  className: 'dshc-input',
-                  min: 4096,
-                  max: 2000000,
-                  step: 1024,
-                  value: String(typeof model.contextWindow === 'number' ? model.contextWindow : ''),
-                  placeholder: t('modelWindowPlaceholder'),
+                h('select', {
+                  className: 'dshc-select',
+                  'data-size': 'window',
+                  value: String(effectiveWindow(model)),
                   disabled: busy || hostStale,
                   'aria-label': format(t('modelWindowAria'), { name: displayName }),
-                  title: model.contextWindowDefault === undefined
+                  title: model.contextWindowOverride === undefined
                     ? t('modelWindowHint')
                     : format(t('modelWindowDefault'), { value: compactWindow(model.contextWindowDefault) }),
-                  onBlur: function (event) {
-                    var next = Number(event.target.value);
-                    if (!isFinite(next) || next <= 0) return;
-                    if (next === model.contextWindow) return;
-                    void run('set-context-window', { modelId: model.id, contextWindow: Math.floor(next) });
-                  },
-                  onKeyDown: function (event) {
-                    if (event.key === 'Enter') event.target.blur();
+                  onChange: function (event) {
+                    var picked = Number(event.target.value);
+                    if (!isFinite(picked) || picked <= 0) return;
+                    if (picked === model.contextWindow) return;
+                    /* 选回原生档 = 删掉覆盖，让窗口继续跟果办读数走（上游改了窗口它自己会跟）。 */
+                    var native = typeof model.contextWindowDefault === 'number' ? model.contextWindowDefault : picked;
+                    var next = picked === native && model.contextWindowOverride !== undefined ? null : picked;
+                    void run('set-context-window', { modelId: model.id, contextWindow: next });
                   }
-                }),
+                },
+                  windowChoices(model).map(function (choice) {
+                    return h('option', { key: String(choice.value), value: String(choice.value) }, choice.label);
+                  })
+                ),
                 model.contextWindowOverride === undefined
                   ? null
                   : h('button', {
