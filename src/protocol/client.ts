@@ -259,13 +259,24 @@ export function applyThinkingGear(out: Record<string, unknown>, model?: GatewayM
     return;
   }
   if (level !== 'low' && level !== 'medium' && level !== 'high') return;
-  const declared = model?.reasoningLevels ?? [];
-  const effort = upstreamEffortFor(level, declared);
-  out['thinking'] = { type: 'enabled' };
+  const declared = model?.reasoningLevels;
   // 模型没声明档位时把档位名原样透传：上游对 `reasoning_effort` 只做部分校验，
   // 猜一个「它可能认」的值不如让它自己决定要不要忽略。
-  if (effort === undefined) out['reasoning_effort'] = level;
-  else out['reasoning_effort'] = effort;
+  if (declared === undefined || declared.length === 0) {
+    out['thinking'] = { type: 'enabled' };
+    out['reasoning_effort'] = level;
+    return;
+  }
+  const effort = upstreamEffortFor(level, declared);
+  // 菜单里不该出现这一档（例如两档模型没有「中」）；真收到就当作关思考之外的最轻一档，
+  // 不发上游没有的值。
+  if (effort === undefined) {
+    out['thinking'] = { type: 'enabled' };
+    out['reasoning_effort'] = declared[0];
+    return;
+  }
+  out['thinking'] = { type: 'enabled' };
+  out['reasoning_effort'] = effort;
 }
 
 /**

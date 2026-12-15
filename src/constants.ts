@@ -14,7 +14,7 @@
 export const PROVIDER = 'officeace';
 
 /** 插件版本号（卡片与日志显示）。与 `package.json` 的 `version` 一致，由 gate 校验。 */
-export const VERSION = '0.3.1';
+export const VERSION = '0.3.2';
 
 /** 设置页命名空间。 */
 export const SETTINGS_NS = 'officeace';
@@ -243,24 +243,48 @@ export const THINKING_LEVEL_NAMES: Readonly<Record<ThinkingLevel, string>> = {
   high: '高',
 };
 
+/** 思考档位（不含「关」），由轻到重。 */
+export type ThinkingStep = Exclude<ThinkingLevel, 'off'>;
+
+const THINKING_STEPS: readonly ThinkingStep[] = ['low', 'medium', 'high'];
+
 /**
- * 把 harness 的一档落到模型自己声明的档位上。
+ * 这个模型该显示哪几档。
  *
- * 按**名单位置**而不是按词义猜：声明了 `[low, high, max]` 的模型，低取第一、中取中间、
- * 高取最后一个；只声明 `[high, max]` 的模型，低与中都落到 high —— 它没有更轻的档，
- * 编一个 `low` 发出去只会被上游忽略或报错。
+ * 用户要求「档位不全就不显示那一档」：上游只声明两档（如 `glm-5.2` 的 `[high, max]`）
+ * 就给两行，不把「中」硬塞进去和「低」发同一个值 —— 两个菜单项发出完全相同的请求，
+ * 只会让人以为选错了。
+ *
+ * 取值规则：一档给「中」，两档给「低 / 高」，三档及以上给「低 / 中 / 高」。
+ *
+ * @param declared - 模型声明的上游档位（由轻到重）。
+ * @returns 要显示的档位（顺序即由轻到重）；模型没有档位时返回空数组。
+ */
+export function thinkingStepsFor(declared: readonly string[]): readonly ThinkingStep[] {
+  if (declared.length === 0) return [];
+  if (declared.length === 1) return ['medium'];
+  if (declared.length === 2) return ['low', 'high'];
+  return THINKING_STEPS;
+}
+
+/**
+ * 把 harness 的一档落到模型自己声明的档位上（按名单位置一一对应）。
+ *
+ * 只对 {@link thinkingStepsFor} 给出的档位有意义：不在其中的档根本不该出现在菜单里，
+ * 传进来返回 `undefined`，让调用方当作「没有这一档」处理。
  *
  * @param level - harness 档位；`off` 由调用方处理（关思考不带强度）。
  * @param declared - 模型声明的上游档位（上游原文，顺序即由轻到重）。
- * @returns 该档要发出去的上游 effort；没有可用档位时返回 `undefined`。
+ * @returns 该档要发出去的上游 effort；这一档不存在时返回 `undefined`。
  */
-export function upstreamEffortFor(level: Exclude<ThinkingLevel, 'off'>, declared: readonly string[]): string | undefined {
-  if (declared.length === 0) return undefined;
-  if (declared.length === 1) return declared[0];
-  // 中间档取「向下取整的中点」：只声明两档（`[high, max]`）时，中与低都落到第一档，
-  // 高才落到最后一档 —— 用户选中档却拿到最强的那一档，等于悄悄加价。
-  const index = level === 'low' ? 0 : level === 'high' ? declared.length - 1 : Math.floor((declared.length - 1) / 2);
-  return declared[Math.min(index, declared.length - 1)];
+export function upstreamEffortFor(
+  level: ThinkingStep,
+  declared: readonly string[],
+): string | undefined {
+  const steps = thinkingStepsFor(declared);
+  const index = steps.indexOf(level);
+  if (index === -1) return undefined;
+  return declared[index];
 }
 
 /**
@@ -273,10 +297,7 @@ export function upstreamEffortFor(level: Exclude<ThinkingLevel, 'off'>, declared
 export function harnessLevelFor(effort: string, declared: readonly string[]): ThinkingLevel | undefined {
   const index = declared.findIndex((entry) => entry.toLowerCase() === effort.trim().toLowerCase());
   if (index === -1) return undefined;
-  if (declared.length === 1) return 'medium';
-  if (index === 0) return 'low';
-  if (index === declared.length - 1) return 'high';
-  return 'medium';
+  return thinkingStepsFor(declared)[index];
 }
 
 /** 档位关键字 → 档位定义；非档位返回 undefined。 */

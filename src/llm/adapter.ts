@@ -20,8 +20,10 @@ import {
   STREAM_IDLE_TIMEOUT_MS,
   THINKING_LEVEL_NAMES,
   THINKING_LEVELS,
+  type ThinkingLevel,
   gearOf,
   harnessLevelFor,
+  thinkingStepsFor,
 } from '../constants.ts';
 import { INERT_AUTH } from './inert-auth.ts';
 import type { GatewayModel } from '../protocol/client.ts';
@@ -195,15 +197,17 @@ export function createHuaweiCloudAdapter(options: AdapterOptions): HuaweiCloudAd
     ...args: never[]
   ): ModelInfoLike => {
     const info = baseModelInfo(...args);
-    const efforts = upstreamEfforts(info);
-    if (efforts === undefined) return info;
-    // 上游自己记的默认档位（`defaultReasoningLevel`）最准；读不到就让 DSH 用模型默认。
     const modelId = typeof (args as readonly unknown[])[2] === 'string' ? String((args as readonly unknown[])[2]) : undefined;
     const entry = modelId === undefined ? undefined : options.catalog().find((row) => row.id === modelId);
-    const declared = entry?.reasoningLevels ?? [];
+    const declared = entry?.reasoningLevels;
+    const efforts = upstreamEfforts(info, declared);
+    if (efforts === undefined) return info;
+    // 上游自己记的默认档位（`defaultReasoningLevel`）最准；读不到就让 DSH 用模型默认。
     const upstreamDefault = entry?.defaultReasoningLevel;
     const defaultEffort =
-      upstreamDefault === undefined ? undefined : harnessLevelFor(upstreamDefault, declared);
+      upstreamDefault === undefined || declared === undefined
+        ? undefined
+        : harnessLevelFor(upstreamDefault, declared);
     return {
       ...info,
       reasoning: {
@@ -274,12 +278,18 @@ export const UPSTREAM_EFFORTS = THINKING_LEVELS.map((level) => ({
  * @param info - `modelInfo()` 的返回值。
  * @returns 三档列表；模型不声明 reasoning 时 `undefined`（调用方保持原样）。
  */
-export function upstreamEfforts(info: {
-  reasoning?: { efforts: readonly { id: string; name: string }[]; defaultEffort?: string };
-  id?: string;
-}): readonly { id: string; name: string }[] | undefined {
+export function upstreamEfforts(
+  info: {
+    reasoning?: { efforts: readonly { id: string; name: string }[]; defaultEffort?: string };
+    id?: string;
+  },
+  declared?: readonly string[],
+): readonly { id: string; name: string }[] | undefined {
   if (info.reasoning === undefined) return undefined;
-  return UPSTREAM_EFFORTS.map((effort) => ({ id: effort.id, name: effort.name }));
+  // 上游声明了几档就只列几档（`glm-5.2` 只有两档就不给「中」）；没读到声明时给通用四档。
+  const levels: readonly ThinkingLevel[] =
+    declared === undefined || declared.length === 0 ? THINKING_LEVELS : ['off', ...thinkingStepsFor(declared)];
+  return levels.map((level) => ({ id: level, name: THINKING_LEVEL_NAMES[level] }));
 }
 
 /** 展示名：果办目录给的人类可读名优先，其次网关的 `name`，最后退回 id。 */

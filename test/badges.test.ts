@@ -23,6 +23,7 @@ import {
 } from '../src/llm/adapter.ts';
 import { createStudioReader, parseClientModels, parseContextLength, parseStudioModels } from '../src/host/studio.ts';
 import { withStudioCapabilities } from '../src/host/runtime.ts';
+import { thinkingStepsFor } from '../src/constants.ts';
 import type { GatewayModel } from '../src/protocol/client.ts';
 import type { LlmModelInfo } from '@deepseek-ai/dsh-llm';
 
@@ -164,7 +165,26 @@ test('upstreamEfforts 只替换声明了 reasoning 的模型', () => {
   const reasoning = upstreamEfforts({ reasoning: { efforts: [{ id: 'minimal', name: 'Minimal' }] } });
   assert.deepEqual(reasoning?.map((effort) => effort.id), ['off', 'low', 'medium', 'high'], 'pi 的七档被换成四档');
 
-  assert.equal(upstreamEfforts({}), undefined, '非推理模型不该被塞进三档菜单');
+  assert.equal(upstreamEfforts({}), undefined, '非推理模型不该被塞进档位菜单');
+});
+
+test('档位不全就少给一行：上游两档只列 关 / 低 / 高', () => {
+  const two = upstreamEfforts({ reasoning: { efforts: [] } }, ['high', 'max']);
+  assert.deepEqual(two?.map((effort) => effort.id), ['off', 'low', 'high'], '不把「中」硬塞给两档模型');
+  assert.deepEqual(two?.map((effort) => effort.name), ['关', '低', '高']);
+});
+
+test('上游一档只列 关 / 中', () => {
+  const one = upstreamEfforts({ reasoning: { efforts: [] } }, ['max']);
+  assert.deepEqual(one?.map((effort) => effort.id), ['off', 'medium']);
+});
+
+test('thinkingStepsFor：0/1/2/3 档各自的可见档位', () => {
+  assert.deepEqual(thinkingStepsFor([]), []);
+  assert.deepEqual(thinkingStepsFor(['max']), ['medium']);
+  assert.deepEqual(thinkingStepsFor(['high', 'max']), ['low', 'high']);
+  assert.deepEqual(thinkingStepsFor(['low', 'high', 'max']), ['low', 'medium', 'high']);
+  assert.deepEqual(thinkingStepsFor(['a', 'b', 'c', 'd']), ['low', 'medium', 'high'], '多出来的档不再单独给行');
 });
 
 test('GEAR_BY_LEVEL 只负责元数据层：删掉 xhigh / max，其余档位有个落地值', () => {

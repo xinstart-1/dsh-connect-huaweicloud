@@ -313,13 +313,14 @@ describe('思考档位下发', () => {
     assert.equal(send('high'), 'max');
   });
 
-  test('只声明 [high, max] 的模型（glm-5.2）：低与中都落到 high，不编一个上游没有的档', () => {
+  test('只声明 [high, max] 的模型（glm-5.2）：菜单只有 低 / 高，低→high、高→max', () => {
     const declared = { id: 'glm-5.2', name: 'glm-5.2', contextWindow: 196_608, maxTokens: 131_072, supportsImages: false, reasoningLevels: ['high', 'max'] };
     const send = (level: string): unknown =>
       (clampRequestBody({ model: 'glm-5.2', reasoning_effort: level, messages: [] }, declared) as Record<string, unknown>)['reasoning_effort'];
     assert.equal(send('low'), 'high');
-    assert.equal(send('medium'), 'high');
     assert.equal(send('high'), 'max');
+    // 「中」不在这个模型的菜单里；真收到就落到最轻一档，不发上游没有的值。
+    assert.equal(send('medium'), 'high');
   });
 
   test('auto 档只开思考，不指定强度', () => {
