@@ -287,8 +287,14 @@ export function upstreamEfforts(
 ): readonly { id: string; name: string }[] | undefined {
   if (info.reasoning === undefined) return undefined;
   // 上游声明了几档就只列几档（`glm-5.2` 只有两档就不给「中」）；没读到声明时给通用四档。
+  // 没读到档位（客户端没开）退回通用四档；读到但确实是空数组 = 这个模型没有思考档位，
+  // 只给「关」，不硬塞三个它不认的值。
   const levels: readonly ThinkingLevel[] =
-    declared === undefined || declared.length === 0 ? THINKING_LEVELS : ['off', ...thinkingStepsFor(declared)];
+    declared === undefined
+      ? THINKING_LEVELS
+      : declared.length === 0
+        ? ['off']
+        : ['off', ...thinkingStepsFor(declared)];
   return levels.map((level) => ({ id: level, name: THINKING_LEVEL_NAMES[level] }));
 }
 

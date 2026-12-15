@@ -210,12 +210,18 @@ test('客户端没开（端口全拒）→ 读数退回内置快照，选择器�
   });
 
   const list = await reader.readClientModels();
-  assert.equal(list.length, 12, '快照 12 条：四档 + 8 个模型');
+  assert.equal(list.length, 11, '快照 11 条：四档 + 7 个模型（2026-12-15 实测清单）');
   assert.deepEqual(
     list.map((entry) => entry.id).slice(0, 4),
     ['auto', 'fast', 'balanced', 'extreme'],
   );
-  assert.equal(list[10]?.displayName, 'DeepSeek-V4.1-Flash', '展示名在快照里，裸 id 不出现');
+  assert.equal(list[9]?.displayName, 'DeepSeek-V4.1-Flash-1017', '展示名在快照里，裸 id 不出现');
+  // 快照必须带每个模型自己声明的思考档位：少了它，客户端没开时菜单会退回通用四档。
+  assert.deepEqual(list.find((entry) => entry.id === 'glm-5.2')?.reasoningLevels?.map((level) => level.effort), ['high', 'max']);
+  assert.deepEqual(
+    list.find((entry) => entry.id === 'glm-5.3')?.reasoningLevels?.map((level) => level.effort),
+    ['low', 'high', 'max'],
+  );
 
   const caps = await reader.read();
   assert.equal(caps.get('glm-5.3')?.contextWindow, 1_048_576, '上下文窗口来自快照');

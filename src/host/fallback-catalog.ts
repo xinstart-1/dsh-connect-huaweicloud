@@ -21,6 +21,16 @@ export interface FallbackClientModel {
   readonly id: string;
   readonly displayName?: string;
   readonly enabled: boolean;
+  readonly contextLength?: number;
+  /** 这个模型声明的思考档位（上游原文）；客户端没开时靠它决定菜单给几行。 */
+  readonly reasoningLevels?: readonly { readonly effort: string; readonly description?: string }[];
+  readonly defaultReasoningLevel?: string;
+  readonly supportsImage?: boolean;
+}
+
+/** 把 `low/high/max` 这种速记展开成快照里的档位形状。 */
+function levels(...efforts: string[]): readonly { readonly effort: string }[] {
+  return efforts.map((effort) => ({ effort }));
 }
 
 /** 能力读数条目（与 `StudioModel` 同形）。 */
@@ -33,17 +43,21 @@ export interface FallbackStudioModel {
 
 const GEAR_IDS = ['auto', 'fast', 'balanced', 'extreme'] as const;
 
-/** 客户端下拉框的 12 条，顺序照接口原样。 */
+/**
+ * 客户端下拉框的清单，顺序照接口原样（2026-12-15 从真控制面抓）。
+ *
+ * `reasoningLevels` 必须带：客户端没在跑时这里是唯一的事实来源，少了它模型就会退回
+ * 「通用四档」，用户看到的正是「为什么每个模型都是低/中/高」。
+ */
 export const FALLBACK_CLIENT_MODELS: readonly FallbackClientModel[] = Object.freeze([
   ...GEAR_IDS.map((id) => ({ id, enabled: true })),
-  { id: 'glm-5.3', displayName: 'GLM-5.3', enabled: true },
-  { id: 'glm-5.1', displayName: 'GLM-5.1', enabled: true },
-  { id: 'glm-5.3-flash', displayName: 'GLM-5.3-Flash', enabled: true },
-  { id: 'kimi-k3', displayName: 'Kimi-K3', enabled: true },
-  { id: 'glm-5.2', displayName: 'GLM-5.2', enabled: true },
-  { id: 'deepseek-v4-flash-0731', displayName: 'DeepSeek-V4-Flash-0731', enabled: true },
-  { id: 'deepseek-v4.1-flash', displayName: 'DeepSeek-V4.1-Flash', enabled: true },
-  { id: 'deepseek-v4.1-flash-1017', displayName: 'DeepSeek-V4.1-Flash-1017', enabled: true },
+  { id: 'glm-5.3', displayName: 'GLM-5.3', enabled: true, contextLength: 1_000_000, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'low' },
+  { id: 'glm-5.2', displayName: 'GLM-5.2', enabled: true, contextLength: 196_608, reasoningLevels: levels('high', 'max'), defaultReasoningLevel: 'max' },
+  { id: 'glm-5.3-flash', displayName: 'GLM-5.3-Flash', enabled: true, contextLength: 1_000_000, supportsImage: true, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'low' },
+  { id: 'kimi-k3', displayName: 'Kimi-K3', enabled: true, contextLength: 1_000_000, supportsImage: true, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'low' },
+  { id: 'kimi-k3.1-pro-highspeed', displayName: 'Kimi-K3.1-Pro-Highspeed', enabled: true, contextLength: 1_000_000, supportsImage: true, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'low' },
+  { id: 'deepseek-v4.1-flash-1017', displayName: 'DeepSeek-V4.1-Flash-1017', enabled: true, contextLength: 1_000_000, supportsImage: true, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'high' },
+  { id: 'openpangu-2.1-pro', displayName: 'openPangu-2.1-Pro', enabled: true, contextLength: 512_000 },
 ]);
 
 /** 消费倍率快照；键是模型 id（与倍率接口的 `modelName` 去掉尾部换行后一致）。 */

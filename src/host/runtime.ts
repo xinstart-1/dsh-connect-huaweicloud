@@ -194,9 +194,14 @@ export function withClientCatalog(
       ...(item.contextLength === undefined
         ? {}
         : { contextWindow: item.contextLength, contextFromStudio: true, contextFromClient: true }),
+      // 客户端声明了档位 = 这个模型能开思考：没有这一句，pi-ai 会把它当非推理模型，
+      // 选择器里干脆不出档位菜单（客户端没开、能力表也没覆盖到的模型会中招）。
       ...(item.reasoningLevels === undefined
         ? {}
-        : { reasoningLevels: item.reasoningLevels.map((level) => level.effort) }),
+        : {
+            reasoningLevels: item.reasoningLevels.map((level) => level.effort),
+            ...(item.reasoningLevels.length > 0 ? { supportsReasoning: true } : {}),
+          }),
       ...(item.defaultReasoningLevel === undefined ? {} : { defaultReasoningLevel: item.defaultReasoningLevel }),
       ...(item.supportsImage === true ? { supportsImages: true } : {}),
     };
@@ -469,14 +474,16 @@ export function createRuntime(options: RuntimeOptions): Runtime {
    */
   const applyContextWindows = (): void => {
     if (catalogBase.length === 0) return;
-    const adjusted = withContextOverrides(catalogBase, contextWindows());
-    // 默认窗口取自**未覆盖**的目录：界面要显示「果办原本给的是 1M」。
-    const originalDisplay = withClientCatalog(catalogBase, catalogClientModels);
+    // 先并客户端清单（那里有精确窗口与思考档位），再贴用户覆盖 —— 顺序反过来用户改的
+    // 窗口会被客户端读数当场改回去，界面看起来就是「改完没生效」。
+    const upstream = withClientCatalog(catalogBase, catalogClientModels);
+    const adjusted = withContextOverrides(upstream, contextWindows());
+    // 默认窗口取自**未覆盖**的那份：界面要显示「果办原本给的是 1M」。
     defaultContextWindows.clear();
-    for (const entry of withModelGears(originalDisplay, originalDisplay)) {
+    for (const entry of withModelGears(upstream, upstream)) {
       defaultContextWindows.set(entry.id, entry.contextWindow);
     }
-    setCatalog(withModelGears(adjusted, withClientCatalog(adjusted, catalogClientModels)));
+    setCatalog(withModelGears(adjusted, adjusted));
   };
 
   /** 拉一次目录；失败保留旧目录（目录是能活过重启的事实，一次失败不该让它消失）。 */
