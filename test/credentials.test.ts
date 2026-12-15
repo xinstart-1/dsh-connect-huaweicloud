@@ -257,4 +257,42 @@ describe('云端额度（不依赖客户端）', () => {
     );
     assert.equal(reading.remaining, 0);
   });
+
+  test('nearestExpiryMs：取「还有余额」的桶里最近的那个到期时间', () => {
+    const nowMs = Date.parse('2026-12-15T00:00:00Z');
+    const reading = toCloudQuota(
+      {
+        skus: [
+          { sku_code: 'x', quotas: [{ sku_attr_code: 'officeace_points', sku_value: 10_000, current_value: 0, expired_time: '2027-01-14T00:00:00Z' }] },
+        ],
+        bonus_skus: [{ points: 500, current_value: 0, expired_time: '2026-12-17T00:00:00Z' }],
+      },
+      nowMs,
+    );
+    assert.equal(reading.nearestExpiryMs, Date.parse('2026-12-17T00:00:00Z'), '福利那份更早到期');
+  });
+
+  test('nearestExpiryMs：花完的桶与已过期的桶都不参与', () => {
+    const nowMs = Date.parse('2026-12-15T00:00:00Z');
+    const reading = toCloudQuota(
+      {
+        bonus_skus: [
+          { points: 500, current_value: 500, expired_time: '2026-12-16T00:00:00Z' },
+          { points: 900, current_value: 0, expired_time: '2027-01-04T00:00:00Z' },
+          { points: 100, current_value: 0, expired_time: '2026-12-01T00:00:00Z' },
+        ],
+      },
+      nowMs,
+    );
+    assert.equal(reading.nearestExpiryMs, Date.parse('2027-01-04T00:00:00Z'));
+  });
+
+  test('nearestExpiryMs：没有会过期的额度（trial）→ undefined，不编一个时间', () => {
+    const reading = toCloudQuota(
+      { skus: [{ sku_code: 'x.trial', quotas: [{ sku_attr_code: 'officeace_points', sku_value: 100, current_value: 0 }] }] },
+      Date.now(),
+    );
+    assert.equal(reading.nearestExpiryMs, undefined);
+    assert.equal(reading.remaining, 100);
+  });
 });

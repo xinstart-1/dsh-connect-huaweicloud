@@ -96,11 +96,18 @@ export function toQuotaReading(body: unknown, readAtMs: number): QuotaReading {
 
   const total = num(source['totalCredits']) ?? num(source['total']) ?? num(source['quota']);
   const used = num(source['usedCredits']) ?? num(source['used']);
+  const liveGroups = groups.filter((group) => group['expired'] !== true);
   const remainingFromGroups = groups.length === 0
     ? undefined
-    : groups
-        .filter((group) => group['expired'] !== true)
-        .reduce((sum, group) => sum + (num(group['remaining']) ?? 0), 0);
+    : liveGroups.reduce((sum, group) => sum + (num(group['remaining']) ?? 0), 0);
+  // 最近到期：只算还有余额、且标了到期时间的分账。字段名两种写法都认。
+  const nearestExpiryMs = liveGroups.reduce<number | undefined>((soonest, group) => {
+    if (num(group['remaining']) === undefined || num(group['remaining']) === 0) return soonest;
+    const raw = group['expiredTime'] ?? group['expired_time'] ?? group['expiresAt'] ?? group['expires_at'];
+    const parsed = typeof raw === 'string' ? Date.parse(raw) : Number.NaN;
+    if (!Number.isFinite(parsed)) return soonest;
+    return soonest === undefined || parsed < soonest ? parsed : soonest;
+  }, undefined);
   const remaining =
     num(source['remaining']) ??
     remainingFromGroups ??
@@ -119,6 +126,7 @@ export function toQuotaReading(body: unknown, readAtMs: number): QuotaReading {
     ...(used === undefined ? {} : { used }),
     ...(remaining === undefined ? {} : { remaining }),
     ...(plan === undefined ? {} : { plan }),
+    ...(nearestExpiryMs === undefined ? {} : { nearestExpiryMs }),
     readAtMs,
   };
 }

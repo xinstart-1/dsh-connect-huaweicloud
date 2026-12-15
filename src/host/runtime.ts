@@ -23,13 +23,16 @@ import type {
   GatewayCredential,
   HostAction,
   ModelView,
+  PoolCandidate,
   QuotaReading,
   StatusSnapshot,
   StoredAccount,
 } from '../types.ts';
 import type { Accounts } from './accounts.ts';
 import type { LoginManager } from './login.ts';
-import { pickAccount } from './pool.ts';
+import { failoverCandidates, pickAccount } from './pool.ts';
+
+type PoolCandidateLike = Parameters<typeof pickAccount>[0]['candidates'][number];
 import type { CloudQuotaReader } from './cloud-quota.ts';
 import { FALLBACK_RATES } from './fallback-catalog.ts';
 import type { QuotaReader } from './quota.ts';
@@ -264,6 +267,31 @@ export function withModelGears(
  * @param overrides - 模型 id → token；空表时原样返回同一个数组。
  * @returns 贴好覆盖值的目录。
  */
+/**
+ * 把额度读数贴到池候选上：余额与「最近一次到期」是池排序键二、三的唯一事实来源。
+ *
+ * 不做这一步，`credits` / `nearestExpiryMs` 永远是 `undefined`，两个排序键等于不存在 ——
+ * 池就退化成「凭据最晚过期的先用」，与「快过期先花」完全无关。
+ *
+ * @param rows - 账号候选（由 `accounts.candidates()` 给的可调用性判定）。
+ * @param readings - 账号 id → 额度读数；没有读数的账号原样返回（当作「读不到」，不当成 0）。
+ * @returns 贴好余额与到期时间的候选，顺序不变。
+ */
+export function attachQuota(
+  rows: readonly PoolCandidate[],
+  readings: ReadonlyMap<string, { readonly remaining?: number; readonly nearestExpiryMs?: number }>,
+): PoolCandidate[] {
+  return rows.map((row) => {
+    const reading = readings.get(row.id);
+    if (reading === undefined) return row;
+    return {
+      ...row,
+      ...(reading.remaining === undefined ? {} : { credits: reading.remaining }),
+      ...(reading.nearestExpiryMs === undefined ? {} : { nearestExpiryMs: reading.nearestExpiryMs }),
+    };
+  });
+}
+
 export function withContextOverrides(
   models: readonly GatewayModel[],
   overrides: Readonly<Record<string, number>>,
@@ -383,19 +411,50 @@ export function createRuntime(options: RuntimeOptions): Runtime {
   const attemptOrder = async (): Promise<string[]> => {
     const rows = await options.accounts.candidates();
     const state = options.readState();
+    // 池开着才有必要读额度：池关着时 pickAccount 只看 selectedId，读数拿不到也不影响结果。
+    if (state.accountPoolEnabled) {
+      const stored = await options.vault.list().catch(() => []);
+      const byId = new Map(stored.map((account) => [account.id, account]));
+      await Promise.all(
+        rows
+          .filter((row) => row.inPool)
+          .map(async (row) => {
+            const account = byId.get(row.id);
+            if (account !== undefined) await readQuota(account).catch(() => undefined);
+          }),
+      );
+    }
+    const candidates = withQuota(rows);
     const choice = pickAccount({
       poolEnabled: state.accountPoolEnabled,
       ...(state.selectedId === undefined ? {} : { currentId: state.selectedId }),
-      candidates: rows,
+      candidates,
+      nowMs: now(),
     });
+    // 首个之后的顺序也该按同一套排序键（临期先花），否则换号时会退回到「记录顺序」。
+    const ranked = state.accountPoolEnabled
+      ? failoverCandidates({
+          poolEnabled: true,
+          ...(state.selectedId === undefined ? {} : { currentId: state.selectedId }),
+          candidates,
+          firstId: choice.id ?? '',
+          nowMs: now(),
+        })
+      : [];
     const order: string[] = [];
     if (choice.id !== undefined) order.push(choice.id);
+    for (const id of ranked) {
+      if (!order.includes(id)) order.push(id);
+    }
     for (const row of rows) {
       if (!order.includes(row.id)) order.push(row.id);
     }
     if (order.length === 0 && state.selectedId !== undefined) order.push(state.selectedId);
     return order;
   };
+
+  const withQuota = (rows: readonly PoolCandidateLike[]): PoolCandidateLike[] =>
+    attachQuota(rows, quotaByAccount);
 
   /** 上游读数（未含用户覆盖、未并档位）：改窗口时从它重算，不重新发请求。 */
   let catalogBase: readonly GatewayModel[] = [];
@@ -466,8 +525,14 @@ export function createRuntime(options: RuntimeOptions): Runtime {
     return desktop;
   };
 
+  /** 额度读数的复用窗口：池挑号每轮都要读，比这个更勤只会把控制面打满。 */
+  const QUOTA_REUSE_MS = 60_000;
+
   /** 读一个账号的额度并记进展示缓存。 */
-  const readQuota = async (account: StoredAccount): Promise<void> => {
+  const readQuota = async (account: StoredAccount, force = false): Promise<void> => {
+    // 池挑号会每轮来问一次：新鲜读数直接复用，否则每次请求都要打一趟云端。
+    const cached = quotaByAccount.get(account.id);
+    if (!force && cached !== undefined && now() - cached.readAtMs < QUOTA_REUSE_MS) return;
     // 先问云端：它是唯一不依赖桌面客户端的通道，客户端退出了也照样有数字。
     const cloud = await options.cloudQuota?.read(account.id).catch(() => undefined);
     const reading = cloud?.remaining === undefined ? await options.quota.read(account.id, account.userId) : cloud;

@@ -105,10 +105,21 @@ function describeUnusable(members: readonly PoolCandidate[]): string {
   return parts.join('、');
 }
 
+/** 把到期时间说成「还剩几天」；读不到或没有到期时间时返回 undefined。 */
+function daysUntil(expiryMs: number | undefined, nowMs: number | undefined): string | undefined {
+  if (expiryMs === undefined) return undefined;
+  if (nowMs === undefined) return '有到期额度';
+  const days = (expiryMs - nowMs) / (24 * 60 * 60 * 1000);
+  if (days <= 0) return '已到期';
+  if (days < 1) return '不到 1 天到期';
+  return `${String(Math.round(days))} 天后到期`;
+}
+
 /** 挑中之后的理由：说清凭什么赢，日志与卡片直接用这句。 */
 function reasonForChoice(best: PoolCandidate, poolSize: number, nowMs: number | undefined): string {
   const facts: string[] = [];
-  if (isExpiringSoon(best, nowMs)) facts.push('有 3 天内到期的额度，先花掉');
+  const expiry = daysUntil(best.nearestExpiryMs, nowMs);
+  if (isExpiringSoon(best, nowMs) && expiry !== undefined) facts.push(`有 ${expiry}的额度，先花掉`);
   if (best.credits === undefined) {
     facts.push('余额读不到，未参与比较');
   } else {

@@ -126,6 +126,13 @@ export interface QuotaReading {
   readonly remaining?: number;
   /** 套餐名。 */
   readonly plan?: string;
+  /**
+   * 最近一份**还有余额**的额度什么时候到期（毫秒）。
+   *
+   * 账号池的「快过期先花」就靠它：过期作废的积分是纯损失，先花临期的那一份。
+   * `undefined` 表示读不到 / 没有会过期的额度（trial 那种），此时不参与临期比较。
+   */
+  readonly nearestExpiryMs?: number;
   /** 今天的每日签到明细；云端响应里没有今天的条目时缺省。 */
   readonly checkinToday?: CheckinTodayView;
   readonly readAtMs: number;

@@ -287,6 +287,10 @@
     creditsPillTitle: '果办剩余积分（点开看明细）',
     checkinBadge: '已签到 +{points}',
     checkinMissed: '未签到',
+    expiryHint: '额度到期后作废；账号池会优先花最快过期的这一份。',
+    expiryDays: '{days} 天后到期',
+    expiryToday: '今天到期',
+    expiryExpired: '已到期',
     panelTitle: '果办 · 积分明细',
     panelEmpty: '还没有账号：先在「设置 → 果办 OfficeAce」登录或同步。',
     checkinNone: '今日未签到',
@@ -396,6 +400,10 @@
     creditsPillTitle: 'Remaining OfficeAce points (click for details)',
     checkinBadge: 'Checked in +{points}',
     checkinMissed: 'Not checked in',
+    expiryHint: 'Credits expire; the pool spends the soonest-expiring credits first.',
+    expiryDays: 'expires in {days}d',
+    expiryToday: 'expires today',
+    expiryExpired: 'expired',
     panelTitle: 'OfficeAce · Credits',
     panelEmpty: 'No accounts yet: sign in or sync in Settings → OfficeAce.',
     checkinNone: 'Not checked in today',
@@ -649,6 +657,23 @@
         return String(tokens);
       }
 
+      /**
+       * 额度到期徽标：只有 7 天内到期才提醒（再远就不是「快过期」）。
+       *
+       * 读不到到期时间就不显示 —— 池里那两个排序键靠的正是它，没有读数时不该编一句话。
+       */
+      function expiryBadge(quota, t) {
+        if (quota === undefined || quota === null) return undefined;
+        var at = quota.nearestExpiryMs;
+        if (typeof at !== 'number' || !isFinite(at)) return undefined;
+        var days = (at - Date.now()) / 86400000;
+        if (days > 7) return undefined;
+        var tone = days <= 3 ? 'warn' : undefined;
+        if (days <= 0) return { text: t('expiryExpired'), tone: 'warn' };
+        if (days < 1) return { text: t('expiryToday'), tone: 'warn' };
+        return { text: format(t('expiryDays'), { days: String(Math.round(days)) }), tone: tone };
+      }
+
       /** 账号名：优先展示名，其次 userName，最后 id 尾部。 */
       function accountName(account) {
         if (typeof account.label === 'string' && account.label !== '') return account.label;
@@ -765,6 +790,17 @@
         if (account.renewable !== true) {
           badges.push(h('span', { key: 'rn', className: 'dshc-badge' }, t('notRenewable')));
         }
+        // 额度到期提醒：池的「快过期先花」就是看这个，界面必须让人看得到凭什么先花它。
+        var expiry = expiryBadge(account.quota, t);
+        if (expiry !== undefined) {
+          badges.push(h('span', {
+            key: 'exp',
+            className: 'dshc-badge',
+            'data-tone': expiry.tone,
+            title: t('expiryHint')
+          }, expiry.text));
+        }
+
         // 每日签到：云端有今天的条目就是「已签到 +N」，否则标「未签到」（照 WorkBuddy 的签到列）。
         if (account.checkinToday !== undefined && account.checkinToday !== null) {
           badges.push(h('span', {

@@ -6,8 +6,9 @@
  */
 
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { describe, test } from 'node:test';
 import { failoverCandidates, pickAccount } from '../src/host/pool.ts';
+import { attachQuota } from '../src/host/runtime.ts';
 import type { PoolCandidate } from '../src/types.ts';
 
 /** 固定的「现在」：本模块不读时钟，边界全由调用方注入。 */
@@ -276,4 +277,40 @@ test('failoverCandidates：只剩首个时 → 返回空数组', () => {
     nowMs: NOW,
   });
   assert.deepEqual(order, []);
+});
+describe('额度读数接进池排序（attachQuota）', () => {
+  const row = (id: string, extra: Partial<PoolCandidate> = {}): PoolCandidate => ({
+    id,
+    inPool: true,
+    usable: true,
+    expiresAtMs: NOW + 10 * DAY,
+    ...extra,
+  });
+
+  test('余额与到期时间贴上候选：池据此先花快过期的那份', () => {
+    const rows = attachQuota([row('acc_1'), row('acc_2')], new Map([
+      ['acc_1', { remaining: 9_000, nearestExpiryMs: NOW + 30 * DAY }],
+      ['acc_2', { remaining: 50, nearestExpiryMs: NOW + DAY }],
+    ]));
+    const choice = pickAccount({ poolEnabled: true, candidates: rows, nowMs: NOW });
+    assert.equal(choice.id, 'acc_2', '余额少但快过期的那份先用');
+    assert.match(choice.reason, /先花掉/u);
+  });
+
+  test('没有读数的账号原样返回：不当成 0 余额', () => {
+    const rows = attachQuota([row('acc_1')], new Map());
+    assert.equal(rows[0]?.credits, undefined);
+    assert.equal(rows[0]?.nearestExpiryMs, undefined);
+  });
+
+  test('读数只有余额没有到期时间：只贴余额，不编一个到期时间', () => {
+    const rows = attachQuota([row('acc_1')], new Map([['acc_1', { remaining: 42 }]]));
+    assert.equal(rows[0]?.credits, 42);
+    assert.equal(rows[0]?.nearestExpiryMs, undefined);
+  });
+
+  test('顺序不变：贴读数不重排候选', () => {
+    const rows = attachQuota([row('a'), row('b')], new Map([['b', { remaining: 1, nearestExpiryMs: NOW + DAY }]]));
+    assert.deepEqual(rows.map((entry) => entry.id), ['a', 'b']);
+  });
 });

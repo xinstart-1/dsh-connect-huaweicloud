@@ -46,6 +46,15 @@ interface Bucket {
   readonly remaining: number;
   readonly total: number;
   readonly expired: boolean;
+  /** 到期时刻（毫秒）；`undefined` = 这个桶不会过期（trial / 未标时限）。 */
+  readonly expiresAtMs?: number;
+}
+
+/** 把 `expired_time` 解析成毫秒；解析不出来当作「不过期」。 */
+function expiryMsOf(text: string): number | undefined {
+  if (text === '') return undefined;
+  const parsed = Date.parse(text);
+  return Number.isFinite(parsed) ? parsed : undefined;
 }
 
 /**
@@ -79,9 +88,15 @@ export function bucketsOf(body: unknown, nowMs: number): Bucket[] {
       const used = num(q['current_value']) ?? 0;
       if (total === undefined || total <= 0) continue;
       const expiresAt = typeof q['expired_time'] === 'string' ? q['expired_time'] : '';
+      const expiresAtMs = expiryMsOf(expiresAt);
       // trial 套餐永不限时；把它判成过期会把唯一能用的额度藏起来。
-      const expired = !isTrial && expiresAt !== '' && Date.parse(expiresAt) <= nowMs;
-      buckets.push({ total, remaining: Math.max(0, total - used), expired });
+      const expired = !isTrial && expiresAtMs !== undefined && expiresAtMs <= nowMs;
+      buckets.push({
+        total,
+        remaining: Math.max(0, total - used),
+        expired,
+        ...(isTrial || expiresAtMs === undefined ? {} : { expiresAtMs }),
+      });
     }
   }
 
@@ -91,9 +106,14 @@ export function bucketsOf(body: unknown, nowMs: number): Bucket[] {
     const total = num(b['points']);
     if (total === undefined || total <= 0) continue;
     const used = num(b['current_value']) ?? 0;
-    const expiresAt = typeof b['expired_time'] === 'string' ? b['expired_time'] : '';
-    const expired = expiresAt !== '' && Date.parse(expiresAt) <= nowMs;
-    buckets.push({ total, remaining: Math.max(0, total - used), expired });
+    const expiresAtMs = expiryMsOf(typeof b['expired_time'] === 'string' ? b['expired_time'] : '');
+    const expired = expiresAtMs !== undefined && expiresAtMs <= nowMs;
+    buckets.push({
+      total,
+      remaining: Math.max(0, total - used),
+      expired,
+      ...(expiresAtMs === undefined ? {} : { expiresAtMs }),
+    });
   }
 
   return buckets;
@@ -147,9 +167,16 @@ export function toCloudQuota(body: unknown, readAtMs: number): QuotaReading {
   const buckets = bucketsOf(body, readAtMs);
   if (buckets.length === 0) return { readAtMs };
   const total = buckets.reduce((sum, bucket) => sum + bucket.total, 0);
-  const remaining = buckets
-    .filter((bucket) => !bucket.expired)
-    .reduce((sum, bucket) => sum + bucket.remaining, 0);
+  const live = buckets.filter((bucket) => !bucket.expired);
+  const remaining = live.reduce((sum, bucket) => sum + bucket.remaining, 0);
+  // 最近一次到期：只算「还有余额、且标了到期时间」的桶。再过期的桶已经不能花，
+  // 余额为 0 的桶到不到期也不影响「先花哪一份」的判断。
+  const nearestExpiryMs = live
+    .filter((bucket) => bucket.expiresAtMs !== undefined && bucket.remaining > 0)
+    .reduce<number | undefined>(
+      (soonest, bucket) => (soonest === undefined || bucket.expiresAtMs! < soonest ? bucket.expiresAtMs : soonest),
+      undefined,
+    );
   const used = Math.max(0, total - remaining);
   const record = body !== null && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
   const planId = typeof record['plan_id'] === 'string' ? record['plan_id'] : '';
@@ -165,6 +192,7 @@ export function toCloudQuota(body: unknown, readAtMs: number): QuotaReading {
     used: Math.round(used),
     remaining: Math.round(remaining),
     ...(plan === undefined ? {} : { plan }),
+    ...(nearestExpiryMs === undefined ? {} : { nearestExpiryMs }),
     ...(checkin === undefined ? {} : { checkinToday: checkin }),
     readAtMs,
   };
