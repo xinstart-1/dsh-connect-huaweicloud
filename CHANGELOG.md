@@ -8,9 +8,12 @@
 
 - 上游能力字段：`supportsImageInput`（能否收图）与 `supportsDisableReasoning`（是否允许关闭思考），
   从客户端清单 `/api/maas-models` 读取；`parseStudioModels` 同样认这两个字段。
-- 内置快照按 OfficeAce 安装包 `packages/api/dist/chunk-ODGDJLND.js` 的 `kv` 表补齐：
-  `glm-5.3` 不可关思考、不收图；`glm-5.2` 可关思考、不收图；`deepseek-v4.1-flash-1017` /
-  `kimi-k3` / `glm-5.3-flash` 等能收图；`deepseek-v4.1-flash-1017` / `openpangu-2.1-pro` 可关思考。
+- 内置快照按 2026-12-17 **客户端实测** `/api/maas-models` 重抓（11 行：四档 + 7 个模型）：
+  `glm-5.3` 不可关思考、未声明图片（字段缺省）；`glm-5.2` 可关思考、未声明图片；
+  `glm-5.3-flash` / `kimi-k3` / `kimi-k3.1-pro-highspeed` / `deepseek-v4.1-flash-1017` 能收图；
+  `deepseek-v4.1-flash-1017` / `openpangu-2.1-pro` 可关思考；`openpangu-2.1-pro` 档位为空数组。
+  `deepseek-v4.1-flash` / `deepseek-v4-flash-0731` 只在安装包 kv 表里、实测接口已不列，快照不再带它们。
+  `supportsImageInput` 缺省 = 上游未声明（界面提示「上游没声明」，不再显示成「不支持」）。
 - **图片**：勾上 = adapter 的 model 给 `['text','image']`；没勾 = 请求里的图片块在发出去之前
   降级成文字占位。用户没改过时跟上游声明走；改过之后存 `imageModelIds` + `imageSelectionExplicit`，
   全部取消也算一种决定（不回退默认）。
@@ -30,7 +33,8 @@
 ### 测试
 
 - 新增 `test/capabilities.test.ts`（8 例）：解析 false 也是读数、上游声明盖掉网关按 id 猜测、
-  用户覆盖与显式标记、档位继承、快照能力值。
+  用户覆盖与显式标记、档位继承、快照能力值（按实测改为 kimi-k3 等）。
+- 快照条数断言改回 11 条（四档 + 7 模型），smoke-apply 的能力用例改指向 kimi-k3。
 - `test/protocol.test.ts` 新增 5 例：不可关模型的 off 请求降级、可关模型照常 disabled、
   图片块保留与降级。
 - `scripts/smoke-apply.mjs` 增加端到端：默认生效值 → 勾选可关闭思考落盘 → 关闭图片带显式标记 →

@@ -26,7 +26,7 @@ const tempHome = mkdtempSync(join(tmpdir(), 'dshc-smoke-'));
 process.env.DSH_HOME = tempHome;
 
 /** 上游 `/models` 的桩：目录只能来自这里，本地不再有兜底表。 */
-const UPSTREAM_MODELS = ['glm-5.3', 'deepseek-v4.1-flash'];
+const UPSTREAM_MODELS = ['glm-5.3', 'kimi-k3', 'deepseek-v4.1-flash-1017', 'deepseek-v4.1-flash'];
 
 /** 果办四个档位：在目录最前面，选择器里先看到它们，再看到具体模型。 */
 const GEAR_IDS = ['auto', 'fast', 'balanced', 'extreme'];
@@ -323,15 +323,17 @@ if (problems.length === 0 && actionRoute !== undefined && statusRoute !== undefi
   // ── 6. 模型能力（图片 / 可关闭思考）：上游声明 → 生效值 → 用户覆盖 → 动作 ──────
   const capStatusBefore = resetReply.status?.models ?? [];
   const glm53 = capStatusBefore.find((entry) => entry.id === 'glm-5.3');
-  if (glm53?.upstreamSupportsImageInput === undefined) {
-    problems.push('状态快照缺上游图片声明，界面显示不出「上游说不支持」');
+  // glm-5.3 的实测行不带 supportsImageInput（未声明）；未声明就不该在界面上被说成「不支持」。
+  if (glm53?.upstreamSupportsImageInput !== undefined) {
+    problems.push('glm-5.3 上游没声明图片输入，快照却透出了一个布尔读数');
   }
   if (glm53?.offSelected !== false) {
     problems.push(`glm-5.3 上游声明不允许关思考，界面却勾着可关闭思考：${JSON.stringify(glm53?.offSelected)}`);
   }
-  // 桩网关的目录只有 glm-5.3 / deepseek-v4.1-flash；能关思考的是后者（上游声明 true）。
-  const closedBefore = capStatusBefore.find((entry) => entry.id === 'deepseek-v4.1-flash');
-  if (closedBefore?.offSelected !== true) problems.push('deepseek-v4.1-flash 上游允许关思考却没默认勾上');
+  // 桩网关的目录含 kimi-k3（实测 2026-12-17：能收图、不能关思考）。
+  const kimiBefore = capStatusBefore.find((entry) => entry.id === 'kimi-k3');
+  if (kimiBefore?.offSelected !== false) problems.push('kimi-k3 上游不允许关思考，界面却默认勾上');
+  if (kimiBefore?.imageSelected !== true) problems.push('kimi-k3 上游声明能收图，界面却没默认勾上');
 
   // 打开 glm-5.3 的可关闭思考。
   const capRes = fakeResponse();
@@ -349,10 +351,10 @@ if (problems.length === 0 && actionRoute !== undefined && statusRoute !== undefi
   const offed = (capReply.status?.models ?? []).find((entry) => entry.id === 'glm-5.3');
   if (offed?.offSelected !== true) problems.push('勾了可关闭思考，状态快照里 offSelected 还是 false');
 
-  // 关闭 deepseek-v4.1-flash 的图片：必须显式标记用户改过（否则会被读回上游默认）。
+  // 关闭 kimi-k3 的图片：必须显式标记用户改过（否则会被读回上游默认）。
   const imgRes = fakeResponse();
   actionRoute.handler(
-    fakeRequest({ body: JSON.stringify({ action: 'set-model-capability', modelId: 'deepseek-v4.1-flash', capability: 'image', selected: false }) }),
+    fakeRequest({ body: JSON.stringify({ action: 'set-model-capability', modelId: 'kimi-k3', capability: 'image', selected: false }) }),
     imgRes,
   );
   await imgRes.done;
@@ -360,10 +362,10 @@ if (problems.length === 0 && actionRoute !== undefined && statusRoute !== undefi
   if (imgReply.ok !== true) problems.push(`关闭图片失败：${imgReply.message ?? ''}`);
   const imgState = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : {};
   if (imgState.imageSelectionExplicit !== true) problems.push('用户改过图片勾选却没记 imageSelectionExplicit，刷新会丢');
-  if (Array.isArray(imgState.imageModelIds) && imgState.imageModelIds.includes('deepseek-v4.1-flash')) {
-    problems.push('关闭图片后 deepseek-v4.1-flash 还在 imageModelIds 里');
+  if (Array.isArray(imgState.imageModelIds) && imgState.imageModelIds.includes('kimi-k3')) {
+    problems.push('关闭图片后 kimi-k3 还在 imageModelIds 里');
   }
-  const imged = (imgReply.status?.models ?? []).find((entry) => entry.id === 'deepseek-v4.1-flash');
+  const imged = (imgReply.status?.models ?? []).find((entry) => entry.id === 'kimi-k3');
   if (imged?.imageSelected !== false) problems.push('关闭图片后状态快照 imageSelected 还是 true');
 
   // 档位行不可单独设置能力。

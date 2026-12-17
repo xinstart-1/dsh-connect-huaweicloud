@@ -93,7 +93,6 @@ describe('上游能力：图片与可关闭思考', () => {
     assert.equal(byId.get('deepseek-v4.1-flash-1017')?.supportsImageInput, true);
     assert.equal(byId.get('deepseek-v4.1-flash-1017')?.supportsDisableReasoning, true);
     assert.equal(byId.get('glm-5.3')?.supportsDisableReasoning, false, 'glm-5.3 声明不允许关思考');
-    assert.equal(byId.get('glm-5.3')?.supportsImageInput, false);
     assert.equal(byId.get('glm-5.2')?.supportsDisableReasoning, true);
     assert.equal(byId.get('kimi-k3')?.supportsImageInput, true);
     assert.equal(byId.get('kimi-k3')?.supportsDisableReasoning, false);

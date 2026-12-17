@@ -219,7 +219,7 @@ test('客户端没开（端口全拒）→ 读数退回内置快照，选择器�
   });
 
   const list = await reader.readClientModels();
-  assert.equal(list.length, 13, '快照 13 条：四档 + 9 个模型（含 kv 表里的 deepseek-v4.1-flash / deepseek-v4-flash-0731）');
+  assert.equal(list.length, 11, '快照 11 条：四档 + 7 个模型（2026-12-17 实测清单，与 kv 表差异已按实测对齐）');
   assert.deepEqual(
     list.map((entry) => entry.id).slice(0, 4),
     ['auto', 'fast', 'balanced', 'extreme'],

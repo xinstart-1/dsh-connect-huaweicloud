@@ -47,22 +47,24 @@ export interface FallbackStudioModel {
 const GEAR_IDS = ['auto', 'fast', 'balanced', 'extreme'] as const;
 
 /**
- * 客户端下拉框的清单，顺序照接口原样（2026-12-15 从真控制面抓）。
+ * 客户端下拉框的清单，顺序照接口原样（2026-12-17 从真控制面 `/api/maas-models` 重新抓取）。
  *
- * `reasoningLevels` 必须带：客户端没在跑时这里是唯一的事实来源，少了它模型就会退回
- * 「通用四档」，用户看到的正是「为什么每个模型都是低/中/高」。
+ * 每条都带 `reasoningLevels` / `defaultReasoningLevel` / `contextLength` / `supportsDisableReasoning` /
+ * `supportsImageInput`：客户端没在跑时这里是唯一的事实来源，少了任何一项界面都会退回猜测。
+ * 缺省语义：`supportsImageInput` 缺省 = 上游没声明 / 不支持图片输入；`supportsDisableReasoning` 缺省 = 不可关闭。
  */
 export const FALLBACK_CLIENT_MODELS: readonly FallbackClientModel[] = Object.freeze([
   ...GEAR_IDS.map((id) => ({ id, enabled: true })),
-  { id: 'glm-5.3', displayName: 'GLM-5.3', enabled: true, contextLength: 1_000_000, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'low', supportsDisableReasoning: false, supportsImageInput: false },
-  { id: 'glm-5.2', displayName: 'GLM-5.2', enabled: true, contextLength: 196_608, reasoningLevels: levels('high', 'max'), defaultReasoningLevel: 'max', supportsDisableReasoning: true, supportsImageInput: false },
+  { id: 'glm-5.3', displayName: 'GLM-5.3', enabled: true, contextLength: 1_000_000, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'low', supportsDisableReasoning: false },
+  { id: 'glm-5.2', displayName: 'GLM-5.2', enabled: true, contextLength: 196_608, reasoningLevels: levels('high', 'max'), defaultReasoningLevel: 'max', supportsDisableReasoning: true },
   { id: 'glm-5.3-flash', displayName: 'GLM-5.3-Flash', enabled: true, contextLength: 1_000_000, supportsImage: true, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'low', supportsDisableReasoning: false, supportsImageInput: true },
   { id: 'kimi-k3', displayName: 'Kimi-K3', enabled: true, contextLength: 1_000_000, supportsImage: true, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'low', supportsDisableReasoning: false, supportsImageInput: true },
   { id: 'kimi-k3.1-pro-highspeed', displayName: 'Kimi-K3.1-Pro-Highspeed', enabled: true, contextLength: 1_000_000, supportsImage: true, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'low', supportsDisableReasoning: false, supportsImageInput: true },
   { id: 'deepseek-v4.1-flash-1017', displayName: 'DeepSeek-V4.1-Flash-1017', enabled: true, contextLength: 1_000_000, supportsImage: true, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'high', supportsDisableReasoning: true, supportsImageInput: true },
-  { id: 'deepseek-v4.1-flash', displayName: 'DeepSeek-V4.1-Flash', enabled: true, contextLength: 1_000_000, supportsImage: true, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'high', supportsDisableReasoning: true, supportsImageInput: true },
-  { id: 'deepseek-v4-flash-0731', displayName: 'DeepSeek-V4-Flash-0731', enabled: true, contextLength: 1_000_000, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'high', supportsDisableReasoning: true, supportsImageInput: false },
-  { id: 'openpangu-2.1-pro', displayName: 'openPangu-2.1-Pro', enabled: true, contextLength: 512_000, supportsDisableReasoning: true, supportsImageInput: false },
+  // 以下两条来自 OfficeAce kv 表，但 2026-12-17 实测客户端 `/api/maas-models` 已不再列出；
+  // 快照若带着它们，客户端一停就会凭空冒出两个上游已经下架的模型。留作注释记录来源。
+  // { id: 'deepseek-v4.1-flash', ... } / { id: 'deepseek-v4-flash-0731', ... }
+  { id: 'openpangu-2.1-pro', displayName: 'openPangu-2.1-Pro', enabled: true, contextLength: 512_000, supportsDisableReasoning: true },
 ]);
 
 /** 消费倍率快照；键是模型 id（与倍率接口的 `modelName` 去掉尾部换行后一致）。 */
