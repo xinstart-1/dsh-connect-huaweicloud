@@ -10,6 +10,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { chatStream, clampRequestBody, listModels } from '../src/protocol/client.ts';
 import { classifyFailure, UpstreamError } from '../src/protocol/errors.ts';
+import { upstreamEfforts } from '../src/llm/adapter.ts';
 import { MAX_OUTPUT_TOKENS } from '../src/constants.ts';
 import type { GatewayCredential } from '../src/types.ts';
 
@@ -388,5 +389,44 @@ describe('档位模型落地（model 就是档位名）', () => {
     const out = text({ model: 'deepseek-v4.1-flash', messages: [] });
     assert.equal(out['model'], 'deepseek-v4.1-flash');
     assert.equal(out['thinking'], undefined);
+  });
+});
+
+describe('可关闭思考 / 图片 在请求与菜单上的生效', () => {
+  const model = (extra: Record<string, unknown>): Record<string, unknown> => ({
+    id: 'glm-5.3', name: 'glm-5.3', contextWindow: 1_000_000, maxTokens: 131_072, supportsImages: false, ...extra,
+  });
+
+  test('可关闭思考：supportsDisableReasoning true → 菜单含「关」', () => {
+    const out = upstreamEfforts({ reasoning: { efforts: [] } }, { declared: ['low', 'high', 'max'], canDisable: true });
+    assert.deepEqual(out?.map((effort) => effort.id), ['off', 'low', 'medium', 'high']);
+  });
+
+  test('可关闭思考：false → 菜单不含「关」，只有低/中/高', () => {
+    const out = upstreamEfforts({ reasoning: { efforts: [] } }, { declared: ['low', 'high', 'max'], canDisable: false });
+    assert.deepEqual(out?.map((effort) => effort.id), ['low', 'medium', 'high']);
+  });
+
+  test('请求侧：模型不允许关思考时，off 档不发送 disabled，落到最轻一档', () => {
+    const body = { model: 'glm-5.3', reasoning_effort: 'off', messages: [] };
+    const out = clampRequestBody(body, model({ reasoningLevels: ['low', 'high', 'max'], supportsDisableReasoning: false }) as never) as Record<string, unknown>;
+    assert.deepEqual(out['thinking'], { type: 'enabled' });
+    assert.equal(out['reasoning_effort'], 'low');
+  });
+
+  test('请求侧：可关闭思考（true）时，off 档照常发送 disabled', () => {
+    const out = clampRequestBody({ model: 'glm-5.3', reasoning_effort: 'off', messages: [] }, model({ reasoningLevels: ['low', 'high', 'max'], supportsDisableReasoning: true }) as never) as Record<string, unknown>;
+    assert.deepEqual(out['thinking'], { type: 'disabled' });
+    assert.equal(out['reasoning_effort'], undefined);
+  });
+
+  test('请求侧：模型支持图片时图片块原样保留；不支持时降级成文字占位', () => {
+    const messages = [{ role: 'user', content: [{ type: 'text', text: '看图' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] }];
+    const withImage = clampRequestBody({ model: 'x', messages }, model({ supportsImages: true }) as never) as Record<string, unknown>;
+    const kept = (withImage['messages'] as Array<{ content: Array<{ type: string }> }>)[0]!.content;
+    assert.equal(kept[1]?.type, 'image_url', '支持图片时图片块原样保留');
+    const noImage = clampRequestBody({ model: 'x', messages }, model({ supportsImages: false }) as never) as Record<string, unknown>;
+    const degraded = (noImage['messages'] as Array<{ content: Array<{ type: string }> }>)[0]!.content;
+    assert.equal(degraded[1]?.type, 'text', '不支持图片时降级为文字占位');
   });
 });

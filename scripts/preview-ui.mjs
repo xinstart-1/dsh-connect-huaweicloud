@@ -124,12 +124,12 @@ function demoSnapshot(nowMs, version, stale = false) {
     desktopReason: 'desktop-missing',
     /* 目录只来自上游：上游只给 id，卡片也只展示 id（窗口/输出等本地兜底值不上界面）。 */
     models: [
-      { id: 'deepseek-v4.1-flash', name: 'deepseek-v4.1-flash', displayName: 'DeepSeek-V4.1-Flash', enabled: true, coefficient: 0.18, contextWindow: 1048576, supportsReasoning: true },
-      { id: 'deepseek-v4-pro', name: 'deepseek-v4-pro', displayName: 'DeepSeek-V4-Pro', enabled: true, contextWindow: 600000, contextWindowOverride: 600000, contextWindowDefault: 1048576 },
-      { id: 'glm-5.3', name: 'glm-5.3', displayName: 'GLM-5.3', enabled: false, coefficient: 0.79, contextWindow: 1048576, supportsReasoning: true, reasoningLevels: ['low', 'high', 'max'], defaultReasoningLevel: 'low' },
-      { id: 'kimi-k3', name: 'kimi-k3', enabled: true, contextWindow: 262144 },
-      { id: 'deepseek-v4.1-flash-vl', name: 'deepseek-v4.1-flash-vl', enabled: false, contextWindow: 202752 },
-      { id: 'glm-5.2', name: 'glm-5.2', enabled: true, contextWindow: 196608, reasoningLevels: ['high', 'max'], defaultReasoningLevel: 'max' },
+      { id: 'deepseek-v4.1-flash', name: 'deepseek-v4.1-flash', displayName: 'DeepSeek-V4.1-Flash', enabled: true, coefficient: 0.18, contextWindow: 1048576, supportsReasoning: true, supportsImageInput: true, imageSelected: true, offSelected: true, upstreamSupportsImageInput: true, upstreamSupportsDisableReasoning: true },
+      { id: 'deepseek-v4-pro', name: 'deepseek-v4-pro', displayName: 'DeepSeek-V4-Pro', enabled: true, contextWindow: 600000, contextWindowOverride: 600000, contextWindowDefault: 1048576, imageSelected: false, offSelected: false, upstreamSupportsImageInput: false, upstreamSupportsDisableReasoning: false },
+      { id: 'glm-5.3', name: 'glm-5.3', displayName: 'GLM-5.3', enabled: false, coefficient: 0.79, contextWindow: 1048576, supportsReasoning: true, reasoningLevels: ['low', 'high', 'max'], defaultReasoningLevel: 'low', imageSelected: false, offSelected: false, upstreamSupportsImageInput: false, upstreamSupportsDisableReasoning: false },
+      { id: 'kimi-k3', name: 'kimi-k3', enabled: true, contextWindow: 262144, imageSelected: true, offSelected: false, upstreamSupportsImageInput: true, upstreamSupportsDisableReasoning: false },
+      { id: 'deepseek-v4.1-flash-vl', name: 'deepseek-v4.1-flash-vl', enabled: false, contextWindow: 202752, imageSelected: false, offSelected: false, upstreamSupportsImageInput: true, upstreamSupportsDisableReasoning: true },
+      { id: 'glm-5.2', name: 'glm-5.2', enabled: true, contextWindow: 196608, reasoningLevels: ['high', 'max'], defaultReasoningLevel: 'max', imageSelected: false, offSelected: true, upstreamSupportsImageInput: false, upstreamSupportsDisableReasoning: true },
     ],
     ...(stale ? {} : { features: ['toggle-model'] }),
   };

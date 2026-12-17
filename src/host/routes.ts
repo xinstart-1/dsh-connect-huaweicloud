@@ -30,6 +30,7 @@ export const ACTIONS: readonly HostAction[] = [
   'settings',
   'toggle-model',
   'set-context-window',
+  'set-model-capability',
   'test-account',
 ];
 

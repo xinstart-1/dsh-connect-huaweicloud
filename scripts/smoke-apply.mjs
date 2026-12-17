@@ -319,6 +319,61 @@ if (problems.length === 0 && actionRoute !== undefined && statusRoute !== undefi
   if (restored?.contextWindowOverride !== undefined) problems.push('恢复默认后覆盖字段还在');
   const resetState = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : {};
   if (resetState.contextWindows?.['glm-5.3'] !== undefined) problems.push('恢复默认后状态文件里还留着覆盖');
+
+  // ── 6. 模型能力（图片 / 可关闭思考）：上游声明 → 生效值 → 用户覆盖 → 动作 ──────
+  const capStatusBefore = resetReply.status?.models ?? [];
+  const glm53 = capStatusBefore.find((entry) => entry.id === 'glm-5.3');
+  if (glm53?.upstreamSupportsImageInput === undefined) {
+    problems.push('状态快照缺上游图片声明，界面显示不出「上游说不支持」');
+  }
+  if (glm53?.offSelected !== false) {
+    problems.push(`glm-5.3 上游声明不允许关思考，界面却勾着可关闭思考：${JSON.stringify(glm53?.offSelected)}`);
+  }
+  // 桩网关的目录只有 glm-5.3 / deepseek-v4.1-flash；能关思考的是后者（上游声明 true）。
+  const closedBefore = capStatusBefore.find((entry) => entry.id === 'deepseek-v4.1-flash');
+  if (closedBefore?.offSelected !== true) problems.push('deepseek-v4.1-flash 上游允许关思考却没默认勾上');
+
+  // 打开 glm-5.3 的可关闭思考。
+  const capRes = fakeResponse();
+  actionRoute.handler(
+    fakeRequest({ body: JSON.stringify({ action: 'set-model-capability', modelId: 'glm-5.3', capability: 'off', selected: true }) }),
+    capRes,
+  );
+  await capRes.done;
+  const capReply = JSON.parse(capRes.payload);
+  if (capReply.ok !== true) problems.push(`set-model-capability 失败：${capReply.message ?? ''}`);
+  const capState = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : {};
+  if (!Array.isArray(capState.offModelIds) || !capState.offModelIds.includes('glm-5.3')) {
+    problems.push(`offModelIds 没写进状态：${JSON.stringify(capState.offModelIds)}`);
+  }
+  const offed = (capReply.status?.models ?? []).find((entry) => entry.id === 'glm-5.3');
+  if (offed?.offSelected !== true) problems.push('勾了可关闭思考，状态快照里 offSelected 还是 false');
+
+  // 关闭 deepseek-v4.1-flash 的图片：必须显式标记用户改过（否则会被读回上游默认）。
+  const imgRes = fakeResponse();
+  actionRoute.handler(
+    fakeRequest({ body: JSON.stringify({ action: 'set-model-capability', modelId: 'deepseek-v4.1-flash', capability: 'image', selected: false }) }),
+    imgRes,
+  );
+  await imgRes.done;
+  const imgReply = JSON.parse(imgRes.payload);
+  if (imgReply.ok !== true) problems.push(`关闭图片失败：${imgReply.message ?? ''}`);
+  const imgState = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : {};
+  if (imgState.imageSelectionExplicit !== true) problems.push('用户改过图片勾选却没记 imageSelectionExplicit，刷新会丢');
+  if (Array.isArray(imgState.imageModelIds) && imgState.imageModelIds.includes('deepseek-v4.1-flash')) {
+    problems.push('关闭图片后 deepseek-v4.1-flash 还在 imageModelIds 里');
+  }
+  const imged = (imgReply.status?.models ?? []).find((entry) => entry.id === 'deepseek-v4.1-flash');
+  if (imged?.imageSelected !== false) problems.push('关闭图片后状态快照 imageSelected 还是 true');
+
+  // 档位行不可单独设置能力。
+  const gearCapRes = fakeResponse();
+  actionRoute.handler(
+    fakeRequest({ body: JSON.stringify({ action: 'set-model-capability', modelId: 'auto', capability: 'image', selected: true }) }),
+    gearCapRes,
+  );
+  await gearCapRes.done;
+  if (JSON.parse(gearCapRes.payload).ok !== false) problems.push('给档位单独设图片能力没有被拒绝');
   // 能力握手：浏览器半边靠它识别「宿主还是旧版」，缺了就会去点一个不存在的动作。
   if (!Array.isArray(status.features) || !status.features.includes('toggle-model')) {
     problems.push(`status.features 里没有 toggle-model，旧宿主检测会失效：${JSON.stringify(status.features)}`);

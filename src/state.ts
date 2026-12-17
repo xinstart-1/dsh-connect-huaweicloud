@@ -67,6 +67,22 @@ export interface PluginState {
    * 没改过的模型继续跟上游走，上游改了窗口也不用回来清理。
    */
   contextWindows?: Record<string, number>;
+  /**
+   * 用户勾选「图片」的模型 id（照 WorkBuddy 的 imageModelIds）。
+   *
+   * 缺省（未保存过）= 跟上游声明走：上游 `supportsImageInput === true` 的模型默认勾上。
+   * 一旦用户改过任何一个，`imageSelectionExplicit = true`，这里存的就是完整名单 ——
+   * 否则「全部取消勾选」会被误读成「还没选过」而自动恢复默认。
+   */
+  imageModelIds?: string[];
+  /** 用户是否亲手改过图片勾选；见 {@link imageModelIds}。 */
+  imageSelectionExplicit?: boolean;
+  /**
+   * 用户勾选「可关闭思考」的模型 id（照 WorkBuddy 的 offModelIds）。
+   *
+   * 缺省 = 跟上游 `supportsDisableReasoning` 声明走；显式空数组 = 用户全部取消了。
+   */
+  offModelIds?: string[];
 }
 
 /** 缺省状态。 */
@@ -142,6 +158,13 @@ function normalize(raw: unknown): PluginState {
     ? record['disabledModels'].filter((id): id is string => typeof id === 'string' && id !== '')
     : [];
   const contextWindows = normalizeContextWindows(record['contextWindows']);
+  const imageModelIds = Array.isArray(record['imageModelIds'])
+    ? record['imageModelIds'].filter((id): id is string => typeof id === 'string' && id !== '')
+    : undefined;
+  const offModelIds = Array.isArray(record['offModelIds'])
+    ? record['offModelIds'].filter((id): id is string => typeof id === 'string' && id !== '')
+    : undefined;
+  const imageSelectionExplicit = record['imageSelectionExplicit'] === true;
   return {
     schemaVersion: 1,
     accountPoolEnabled: record['accountPoolEnabled'] === true,
@@ -149,6 +172,9 @@ function normalize(raw: unknown): PluginState {
     ...(typeof selectedId === 'string' && selectedId !== '' ? { selectedId } : {}),
     ...(disabledModels.length > 0 ? { disabledModels: [...new Set(disabledModels)] } : {}),
     ...(Object.keys(contextWindows).length > 0 ? { contextWindows } : {}),
+    ...(imageModelIds === undefined ? {} : { imageModelIds: [...new Set(imageModelIds)] }),
+    ...(imageSelectionExplicit ? { imageSelectionExplicit: true } : {}),
+    ...(offModelIds === undefined ? {} : { offModelIds: [...new Set(offModelIds)] }),
     pollIntervalMs:
       typeof poll === 'number' && POLL_INTERVAL_CHOICES.includes(poll) ? poll : DEFAULT_STATE.pollIntervalMs,
     showQuota: record['showQuota'] !== false,

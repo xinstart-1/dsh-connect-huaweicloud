@@ -114,15 +114,25 @@
     '.dshc-quota{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;white-space:nowrap}',
     '.dshc-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
 
-    /* 模型行：勾选框在左，名字 + 上游 id 在中间，启用状态在右。 */
-    '.dshc-model{display:flex;align-items:center;gap:10px;padding:9px 12px;min-width:0;cursor:pointer}',
+    /* 模型行：两行卡（照 WorkBuddy）——上行「勾选框 + 名字 + 能力控件」，下行「id + 上下文 + 推理」。 */
+    '.dshc-model{display:flex;flex-direction:column;gap:5px;padding:10px 12px;min-width:0}',
     '.dshc-model[data-enabled="false"]{opacity:.62}',
+    '.dshc-model[data-enabled="false"] .dshc-model-name{font-weight:400;color:var(--dsw-alias-label-secondary)}',
+    '.dshc-model-head{display:flex;align-items:center;gap:8px;min-width:0}',
     '.dshc-model-copy{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1 1 auto}',
     '.dshc-model-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:18px;font-weight:500;color:var(--dsw-alias-label-primary)}',
-    '.dshc-model[data-enabled="false"] .dshc-model-name{font-weight:400;color:var(--dsw-alias-label-secondary)}',
     '.dshc-model-id{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
     '.dshc-model-state{flex:none;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
-    /* 上下文窗口下拉：模型行右侧那枚小选择框，宽度只够放 `500K`。 */
+    '.dshc-model-controls{display:flex;flex:none;align-items:center;gap:10px;margin-left:auto}',
+    '.dshc-model-details{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding-left:23px;min-width:0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
+    '.dshc-model-details .dshc-model-id{overflow:visible;text-overflow:clip}',
+    /* 能力勾选（图片 / 可关闭思考）：紧凑的行内复选，不用整行开关（语义是「选哪些能力」）。 */
+    '.dshc-cap{display:inline-flex;align-items:center;gap:4px;flex:none;font-size:12px;line-height:16px;color:var(--dsw-alias-label-secondary);white-space:nowrap;cursor:pointer}',
+    '.dshc-cap input{flex:none;width:13px;height:13px;margin:0;accent-color:var(--dsw-alias-brand-primary);cursor:pointer}',
+    '.dshc-cap input:disabled{cursor:default}',
+    '.dshc-cap[data-blocked="true"]{opacity:.55}',
+    '.dshc-model-flag{margin-left:2px}',
+    /* 上下文窗口下拉：上行右侧那枚小选择框，宽度只够放 `500K`。 */
     '.dshc-model-window{display:flex;flex:none;align-items:center;gap:6px}',
     '.dshc-select[data-size="window"]{max-width:none;width:6.5em;text-align:center;font-variant-numeric:tabular-nums}',
 
@@ -269,6 +279,16 @@
     modelWindowReset: '恢复',
     modelWindowAria: '{name} 的上下文窗口（token）',
     modelWindowRange: '上下文窗口要在 4096 ~ 2000000 之间（token）。',
+    capImage: '图片',
+    capOff: '可关闭思考',
+    capImageAria: '{name}：允许发送图片',
+    capOffAria: '{name}：提供「关」思考档位',
+    capImageYes: '上游声明这个模型支持图片输入',
+    capImageNo: '上游声明这个模型不支持图片输入',
+    capImageUnknown: '上游没声明这个模型是否支持图片输入（默认不勾）',
+    capOffYes: '上游声明这个模型允许关闭思考',
+    capOffNo: '上游声明这个模型不允许关闭思考',
+    capOffUnknown: '上游没声明这个模型是否允许关闭思考',
     hostStale: 'DSH 里还跑着旧版宿主（v{version}），页面已是新版：勾选这类新动作会被它拒绝。完全退出 DSH（含托盘图标）再启动一次即可。',
 
     sectionOther: '其它',
@@ -382,6 +402,16 @@
     modelWindowReset: 'Reset',
     modelWindowAria: 'Context window of {name} in tokens',
     modelWindowRange: 'Context window must be between 4096 and 2000000 tokens.',
+    capImage: 'Image',
+    capOff: 'Can disable',
+    capImageAria: '{name}: accept image input',
+    capOffAria: '{name}: offer the “off” thinking level',
+    capImageYes: 'Upstream declares this model accepts image input',
+    capImageNo: 'Upstream declares this model does not accept image input',
+    capImageUnknown: 'Upstream does not declare image input for this model (unchecked by default)',
+    capOffYes: 'Upstream declares this model allows disabling thinking',
+    capOffNo: 'Upstream declares this model does not allow disabling thinking',
+    capOffUnknown: 'Upstream does not declare whether thinking can be disabled',
     hostStale: 'DSH is still running an old host (v{version}) while the page is new, so new actions like checking models get rejected. Quit DSH completely (tray included) and start it again.',
 
     sectionOther: 'Other',
@@ -1108,6 +1138,7 @@
             var displayName = typeof model.displayName === 'string' && model.displayName !== ''
               ? model.displayName
               : (typeof model.name === 'string' && model.name !== '' ? model.name : model.id);
+            var isGear = model.gear === true;
             /* 倍率来自本机控制面（`coefficient`）；缺失就是没有读数，不占位也不显示 0。 */
             var coefficient = typeof model.coefficient === 'number' && isFinite(model.coefficient) && model.coefficient > 0
               ? model.coefficient
@@ -1115,73 +1146,116 @@
             var label = coefficient === undefined
               ? displayName
               : displayName + ' ·' + String(Number(coefficient.toFixed(2))) + 'x';
-            /* 第二行：上游 id + 果办目录给的上下文窗口 + 是否支持深度思考（没有读数就不写）。 */
+            /* 第二行：上游 id + 上游给的上下文窗口 + 是否支持深度思考（没有读数就不写）。 */
             var meta = [model.id];
             var context = compactWindow(model.contextWindow);
             if (context !== undefined) meta.push(context);
             if (model.supportsReasoning === true) meta.push(t('modelReasoning'));
+            /* 能力勾选：照 WorkBuddy 的「图片 / 可关闭思考」两个行内复选框。 */
+            var upstreamImage = model.upstreamSupportsImageInput;
+            var upstreamOff = model.upstreamSupportsDisableReasoning;
+            var imageChecked = model.imageSelected === true;
+            var offChecked = model.offSelected === true;
+            var imageHint = upstreamImage === true ? t('capImageYes')
+              : upstreamImage === false ? t('capImageNo') : t('capImageUnknown');
+            var offHint = upstreamOff === true ? t('capOffYes')
+              : upstreamOff === false ? t('capOffNo') : t('capOffUnknown');
             return h('div', {
               key: model.id,
               className: 'dshc-model',
-              'data-enabled': enabled ? 'true' : 'false',
-              title: coefficient === undefined
-                ? model.id
-                : model.id + ' · ' + format(t('modelRate'), { value: String(Number(coefficient.toFixed(2))) + 'x' })
+              'data-enabled': enabled ? 'true' : 'false'
             },
-              h('input', {
-                type: 'checkbox',
-                className: 'dshc-check',
-                checked: enabled,
-                disabled: busy || hostStale,
-                'aria-label': label,
-                onChange: function () {
-                  void run('toggle-model', { modelId: model.id, enabled: !enabled });
-                }
-              }),
-              h('span', { className: 'dshc-model-copy' },
-                h('span', { className: 'dshc-model-name' }, label),
-                h('span', { className: 'dshc-model-id' }, meta.join(' · '))
-              ),
-              h('span', { className: 'dshc-model-state' }, enabled ? t('modelStateOn') : t('modelStateOff')),
-              /* 上下文窗口：照果办客户端的做法给**固定几档**（200K / 500K / 原生），
-                 而不是让用户自己填数字 —— 窗口越大会显著抬高积分消耗，几档就够选。
-                 档位（Auto/快速/均衡/极致）没有自己的窗口，跟着落地的具体模型走，不给下拉。 */
-              model.gear === true ? null : h('span', { className: 'dshc-model-window' },
-                h('select', {
-                  className: 'dshc-select',
-                  'data-size': 'window',
-                  value: String(effectiveWindow(model)),
+              h('div', { className: 'dshc-model-head' },
+                h('input', {
+                  type: 'checkbox',
+                  className: 'dshc-check',
+                  checked: enabled,
                   disabled: busy || hostStale,
-                  'aria-label': format(t('modelWindowAria'), { name: displayName }),
-                  title: model.contextWindowOverride === undefined
-                    ? t('modelWindowHint')
-                    : format(t('modelWindowDefault'), { value: compactWindow(model.contextWindowDefault) }),
-                  onChange: function (event) {
-                    var picked = Number(event.target.value);
-                    if (!isFinite(picked) || picked <= 0) return;
-                    if (picked === model.contextWindow) return;
-                    /* 选回原生档 = 删掉覆盖，让窗口继续跟果办读数走（上游改了窗口它自己会跟）。 */
-                    var native = typeof model.contextWindowDefault === 'number' ? model.contextWindowDefault : picked;
-                    var next = picked === native && model.contextWindowOverride !== undefined ? null : picked;
-                    void run('set-context-window', { modelId: model.id, contextWindow: next });
+                  'aria-label': label,
+                  onChange: function () {
+                    void run('toggle-model', { modelId: model.id, enabled: !enabled });
                   }
-                },
-                  windowChoices(model).map(function (choice) {
-                    return h('option', { key: String(choice.value), value: String(choice.value) }, choice.label);
-                  })
+                }),
+                h('span', { className: 'dshc-model-copy' },
+                  h('span', { className: 'dshc-model-name', title: model.id }, label)
                 ),
-                model.contextWindowOverride === undefined
-                  ? null
-                  : h('button', {
-                      type: 'button',
-                      className: 'dshc-btn',
-                      'data-size': 'sm',
-                      disabled: busy,
-                      title: format(t('modelWindowDefault'), { value: compactWindow(model.contextWindowDefault) }),
-                      onClick: function () {
-                        void run('set-context-window', { modelId: model.id, contextWindow: null });
+                h('span', { className: 'dshc-model-state' }, enabled ? t('modelStateOn') : t('modelStateOff')),
+                isGear ? null : h('div', { className: 'dshc-model-controls' },
+                  /* 图片 */
+                  h('label', {
+                    className: 'dshc-cap',
+                    title: imageHint,
+                    'data-cap': 'image'
+                  },
+                    h('input', {
+                      type: 'checkbox',
+                      checked: imageChecked,
+                      disabled: busy || hostStale,
+                      'aria-label': format(t('capImageAria'), { name: displayName }),
+                      onChange: function () {
+                        void run('set-model-capability', { modelId: model.id, capability: 'image', selected: !imageChecked });
                       }
-                    }, t('modelWindowReset'))
+                    }),
+                    h('span', null, t('capImage'))
+                  ),
+                  /* 可关闭思考 */
+                  h('label', {
+                    className: 'dshc-cap',
+                    title: offHint,
+                    'data-cap': 'off'
+                  },
+                    h('input', {
+                      type: 'checkbox',
+                      checked: offChecked,
+                      disabled: busy || hostStale,
+                      'aria-label': format(t('capOffAria'), { name: displayName }),
+                      onChange: function () {
+                        void run('set-model-capability', { modelId: model.id, capability: 'off', selected: !offChecked });
+                      }
+                    }),
+                    h('span', null, t('capOff'))
+                  ),
+                  /* 上下文窗口：照果办客户端的做法给固定几档（200K / 500K / 原生）。 */
+                  h('span', { className: 'dshc-model-window' },
+                    h('select', {
+                      className: 'dshc-select',
+                      'data-size': 'window',
+                      value: String(effectiveWindow(model)),
+                      disabled: busy || hostStale,
+                      'aria-label': format(t('modelWindowAria'), { name: displayName }),
+                      title: model.contextWindowOverride === undefined
+                        ? t('modelWindowHint')
+                        : format(t('modelWindowDefault'), { value: compactWindow(model.contextWindowDefault) }),
+                      onChange: function (event) {
+                        var picked = Number(event.target.value);
+                        if (!isFinite(picked) || picked <= 0) return;
+                        if (picked === model.contextWindow) return;
+                        var native = typeof model.contextWindowDefault === 'number' ? model.contextWindowDefault : picked;
+                        var next = picked === native && model.contextWindowOverride !== undefined ? null : picked;
+                        void run('set-context-window', { modelId: model.id, contextWindow: next });
+                      }
+                    },
+                      windowChoices(model).map(function (choice) {
+                        return h('option', { key: String(choice.value), value: String(choice.value) }, choice.label);
+                      })
+                    ),
+                    model.contextWindowOverride === undefined
+                      ? null
+                      : h('button', {
+                          type: 'button',
+                          className: 'dshc-btn',
+                          'data-size': 'sm',
+                          disabled: busy,
+                          title: format(t('modelWindowDefault'), { value: compactWindow(model.contextWindowDefault) }),
+                          onClick: function () {
+                            void run('set-context-window', { modelId: model.id, contextWindow: null });
+                          }
+                        }, t('modelWindowReset'))
+                  )
+                )
+              ),
+              h('div', { className: 'dshc-model-details' },
+                h('span', { className: 'dshc-model-id' }, meta.join(' · '))
               )
             );
           });

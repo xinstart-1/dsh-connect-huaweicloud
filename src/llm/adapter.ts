@@ -200,14 +200,23 @@ export function createHuaweiCloudAdapter(options: AdapterOptions): HuaweiCloudAd
     const modelId = typeof (args as readonly unknown[])[2] === 'string' ? String((args as readonly unknown[])[2]) : undefined;
     const entry = modelId === undefined ? undefined : options.catalog().find((row) => row.id === modelId);
     const declared = entry?.reasoningLevels;
-    const efforts = upstreamEfforts(info, declared);
+    // 生效值（上游声明 + 用户勾选的结果）决定要不要出现「关」这一档。
+    const canDisable = entry?.supportsDisableReasoning === true;
+    const efforts = upstreamEfforts(info, { ...(declared === undefined ? {} : { declared }), canDisable });
     if (efforts === undefined) return info;
     // 上游自己记的默认档位（`defaultReasoningLevel`）最准；读不到就让 DSH 用模型默认。
     const upstreamDefault = entry?.defaultReasoningLevel;
-    const defaultEffort =
+    let defaultEffort =
       upstreamDefault === undefined || declared === undefined
         ? undefined
         : harnessLevelFor(upstreamDefault, declared);
+    // 用户关掉了「关思考」这一档，而默认档恰好是关 → 落到第一档可选的（不是硬塞 off）。
+    if (defaultEffort !== undefined && !efforts.some((effort) => effort.id === defaultEffort)) {
+      defaultEffort = efforts[0]?.id as ThinkingLevel | undefined;
+    }
+    if (defaultEffort === undefined && !canDisable && declared !== undefined && declared.length > 0) {
+      defaultEffort = harnessLevelFor(declared[0]!, declared);
+    }
     return {
       ...info,
       reasoning: {
@@ -283,18 +292,22 @@ export function upstreamEfforts(
     reasoning?: { efforts: readonly { id: string; name: string }[]; defaultEffort?: string };
     id?: string;
   },
-  declared?: readonly string[],
+  options: {
+    readonly declared?: readonly string[];
+    /** 生效的「可关闭思考」：缺省时按上游声明（读不到就当不能关）。 */
+    readonly canDisable?: boolean;
+  } = {},
 ): readonly { id: string; name: string }[] | undefined {
   if (info.reasoning === undefined) return undefined;
-  // 上游声明了几档就只列几档（`glm-5.2` 只有两档就不给「中」）；没读到声明时给通用四档。
-  // 没读到档位（客户端没开）退回通用四档；读到但确实是空数组 = 这个模型没有思考档位，
-  // 只给「关」，不硬塞三个它不认的值。
-  const levels: readonly ThinkingLevel[] =
-    declared === undefined
-      ? THINKING_LEVELS
-      : declared.length === 0
-        ? ['off']
-        : ['off', ...thinkingStepsFor(declared)];
+  const declared = options.declared;
+  // 模型没有思考档位（声明为空数组）= 不需要开关思考，整块 reasoning 菜单都不该出现。
+  if (declared !== undefined && declared.length === 0) return undefined;
+  // 上游声明了几档就只列几档（`glm-5.2` 只有两档就不给「中」）；缺档位（客户端没开）给低/中/高。
+  const steps: readonly ThinkingLevel[] =
+    declared === undefined ? ['low', 'medium', 'high'] : thinkingStepsFor(declared);
+  // 用户没改过时跟上游声明走：只有声明允许关（`supportsDisableReasoning`）的模型才给「关」。
+  const canDisable = options.canDisable === true;
+  const levels: readonly ThinkingLevel[] = canDisable ? ['off', ...steps] : [...steps];
   return levels.map((level) => ({ id: level, name: THINKING_LEVEL_NAMES[level] }));
 }
 
@@ -357,7 +370,10 @@ export function modelDescription(model: GatewayModel): string | undefined {
   if (gear !== undefined) return gear.note;
   const parts: string[] = [];
   if (model.contextFromStudio === true) parts.push(`上下文 ${formatContextWindow(model.contextWindow)}`);
-  if (model.supportsReasoning === true) parts.push('深度思考');
+  if (model.supportsReasoning === true) {
+    parts.push(model.supportsDisableReasoning === true ? '深度思考 · 可关闭' : '深度思考');
+  }
+  if (model.upstreamCapabilities?.supportsImageInput === true && model.supportsImages === true) parts.push('图片');
   return parts.length === 0 ? undefined : parts.join(' · ');
 }
 

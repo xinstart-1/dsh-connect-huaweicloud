@@ -56,6 +56,18 @@ export interface GatewayModel {
   readonly defaultReasoningLevel?: string;
   /** 上下文窗口是否来自客户端清单（比能力表的 `1M` 标签更准）。 */
   readonly contextFromClient?: boolean;
+  /**
+   * 上游声明的原始能力（客户端清单里的 `supportsImageInput` / `supportsDisableReasoning`）。
+   *
+   * `supportsImages` 与 `supportsDisableReasoning` 是**生效值**（可能被用户在设置页改过）；
+   * 这份原始声明留着做两件事：界面提示「上游原本怎么声明」、以及默认勾选状态的推导。
+   */
+  readonly upstreamCapabilities?: {
+    readonly supportsImageInput?: boolean;
+    readonly supportsDisableReasoning?: boolean;
+  };
+  /** 生效值：这个模型此刻是否提供「关思考」档位（上游声明 + 用户勾选的结果）。 */
+  readonly supportsDisableReasoning?: boolean;
 }
 
 /** 各家 `/models` 里常见的上下文窗口字段名（OpenRouter / vLLM / 自建网关各有各的写法）。 */
@@ -234,6 +246,21 @@ export function applyThinkingGear(out: Record<string, unknown>, model?: GatewayM
   if (typeof raw !== 'string') return;
   const level = raw.trim().toLowerCase();
 
+  // harness 的「关」档先处理：它和档位模型 `fast`（快速=关）不同 ——
+  // 上游不允许关闭思考的模型（supportsDisableReasoning === false）不能发 disabled。
+  // WorkBuddy 实测这类模型对 off 回 HTTP 400（11133），连没指定档位的请求都会挂。
+  if (level === 'off') {
+    if (model?.supportsDisableReasoning === false) {
+      const declared = model.reasoningLevels ?? [];
+      out['thinking'] = { type: 'enabled' };
+      out['reasoning_effort'] = declared[0] ?? 'low';
+      return;
+    }
+    out['thinking'] = { type: 'disabled' };
+    delete out['reasoning_effort'];
+    return;
+  }
+
   // 档位模型（Auto / 快速 / 均衡 / 极致）：档位定义里已经写死了思考参数，这里只管翻成具体模型。
   const gear = GEAR_ALIASES[level];
   if (gear !== undefined) {
@@ -253,11 +280,6 @@ export function applyThinkingGear(out: Record<string, unknown>, model?: GatewayM
   }
 
   // harness 四档（关 / 低 / 中 / 高）：按模型自己声明的上游档位落地。
-  if (level === 'off') {
-    out['thinking'] = { type: 'disabled' };
-    delete out['reasoning_effort'];
-    return;
-  }
   if (level !== 'low' && level !== 'medium' && level !== 'high') return;
   const declared = model?.reasoningLevels;
   // 模型没声明档位时把档位名原样透传：上游对 `reasoning_effort` 只做部分校验，

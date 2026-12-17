@@ -224,6 +224,14 @@ export interface ModelView {
   readonly contextWindowOverride?: number;
   /** 覆盖生效时上游/果办原本给的窗口；界面显示「默认 …」用。 */
   readonly contextWindowDefault?: number;
+  /** 上游原始声明：这个模型能不能收图（`supportsImageInput`）；缺省 = 上游没声明。 */
+  readonly upstreamSupportsImageInput?: boolean;
+  /** 上游原始声明：这个模型是否允许关闭思考；缺省 = 上游没声明。 */
+  readonly upstreamSupportsDisableReasoning?: boolean;
+  /** 生效值：卡片「图片」勾选框是否勾上。 */
+  readonly imageSelected: boolean;
+  /** 生效值：卡片「可关闭思考」勾选框是否勾上。 */
+  readonly offSelected: boolean;
 }
 
 /** 一个账号今天的签到状态（输入框积分弹窗用）。 */
@@ -278,6 +286,7 @@ export type HostAction =
   | 'settings'
   | 'toggle-model'
   | 'set-context-window'
+  | 'set-model-capability'
   | 'test-account';
 
 /** 动作的统一返回形状。 */

@@ -161,22 +161,31 @@ test('思考档位菜单是 harness 那四档：关 / 低 / 中 / 高', () => {
   );
 });
 
-test('upstreamEfforts 只替换声明了 reasoning 的模型', () => {
+test('upstreamEfforts：读不到声明时给低/中/高，关档按生效的 canDisable 决定', () => {
   const reasoning = upstreamEfforts({ reasoning: { efforts: [{ id: 'minimal', name: 'Minimal' }] } });
-  assert.deepEqual(reasoning?.map((effort) => effort.id), ['off', 'low', 'medium', 'high'], 'pi 的七档被换成四档');
-
+  assert.deepEqual(reasoning?.map((effort) => effort.id), ['low', 'medium', 'high'], '不能关的模型不给「关」档');
+  const closable = upstreamEfforts({ reasoning: { efforts: [] } }, { canDisable: true });
+  assert.deepEqual(closable?.map((effort) => effort.id), ['off', 'low', 'medium', 'high']);
   assert.equal(upstreamEfforts({}), undefined, '非推理模型不该被塞进档位菜单');
 });
 
-test('档位不全就少给一行：上游两档只列 关 / 低 / 高', () => {
-  const two = upstreamEfforts({ reasoning: { efforts: [] } }, ['high', 'max']);
+test('档位不全就少给一行：两档模型只列 低 / 高（可关时再加 关）', () => {
+  const two = upstreamEfforts({ reasoning: { efforts: [] } }, { declared: ['high', 'max'], canDisable: true });
   assert.deepEqual(two?.map((effort) => effort.id), ['off', 'low', 'high'], '不把「中」硬塞给两档模型');
   assert.deepEqual(two?.map((effort) => effort.name), ['关', '低', '高']);
+  const twoNoOff = upstreamEfforts({ reasoning: { efforts: [] } }, { declared: ['high', 'max'], canDisable: false });
+  assert.deepEqual(twoNoOff?.map((effort) => effort.id), ['low', 'high'], '不允许关思考时连「关」都不出现');
 });
 
-test('上游一档只列 关 / 中', () => {
-  const one = upstreamEfforts({ reasoning: { efforts: [] } }, ['max']);
+test('上游一档：可关时 关 / 中，不可关时只有 中', () => {
+  const one = upstreamEfforts({ reasoning: { efforts: [] } }, { declared: ['max'], canDisable: true });
   assert.deepEqual(one?.map((effort) => effort.id), ['off', 'medium']);
+  const oneNoOff = upstreamEfforts({ reasoning: { efforts: [] } }, { declared: ['max'], canDisable: false });
+  assert.deepEqual(oneNoOff?.map((effort) => effort.id), ['medium']);
+});
+
+test('上游声明空档位（没有思考能力）：整块档位菜单不出现，也不强行给关', () => {
+  assert.equal(upstreamEfforts({ reasoning: { efforts: [] } }, { declared: [], canDisable: true }), undefined);
 });
 
 test('thinkingStepsFor：0/1/2/3 档各自的可见档位', () => {
@@ -210,7 +219,7 @@ test('客户端没开（端口全拒）→ 读数退回内置快照，选择器�
   });
 
   const list = await reader.readClientModels();
-  assert.equal(list.length, 11, '快照 11 条：四档 + 7 个模型（2026-12-15 实测清单）');
+  assert.equal(list.length, 13, '快照 13 条：四档 + 9 个模型（含 kv 表里的 deepseek-v4.1-flash / deepseek-v4-flash-0731）');
   assert.deepEqual(
     list.map((entry) => entry.id).slice(0, 4),
     ['auto', 'fast', 'balanced', 'extreme'],

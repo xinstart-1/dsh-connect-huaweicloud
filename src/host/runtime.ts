@@ -178,6 +178,8 @@ export function withClientCatalog(
     readonly reasoningLevels?: readonly { readonly effort: string }[];
     readonly defaultReasoningLevel?: string;
     readonly supportsImage?: boolean;
+    readonly supportsImageInput?: boolean;
+    readonly supportsDisableReasoning?: boolean;
   }[],
 ): readonly GatewayModel[] {
   if (clientModels.length === 0) return models;
@@ -203,11 +205,97 @@ export function withClientCatalog(
             ...(item.reasoningLevels.length > 0 ? { supportsReasoning: true } : {}),
           }),
       ...(item.defaultReasoningLevel === undefined ? {} : { defaultReasoningLevel: item.defaultReasoningLevel }),
-      ...(item.supportsImage === true ? { supportsImages: true } : {}),
+      // 上游的图片声明是**读数**：`false` 也要覆盖网关按 id 猜出来的值，不能只认 `true`。
+      ...(typeof item.supportsImageInput === 'boolean'
+        ? { supportsImages: item.supportsImageInput }
+        : item.supportsImage === true
+          ? { supportsImages: true }
+          : {}),
+      // 上游原始声明留一份：界面要显示「上游原本怎么声明」，用户覆盖后也不该被冲掉。
+      ...(typeof item.supportsImageInput === 'boolean' || typeof item.supportsDisableReasoning === 'boolean' || item.supportsImage === true
+        ? {
+            upstreamCapabilities: {
+              ...(typeof item.supportsImageInput === 'boolean'
+                ? { supportsImageInput: item.supportsImageInput }
+                : item.supportsImage === true
+                  ? { supportsImageInput: true }
+                  : {}),
+              ...(typeof item.supportsDisableReasoning === 'boolean'
+                ? { supportsDisableReasoning: item.supportsDisableReasoning }
+                : {}),
+            },
+          }
+        : {}),
+      ...(typeof item.supportsDisableReasoning === 'boolean'
+        ? { supportsDisableReasoning: item.supportsDisableReasoning }
+        : {}),
     };
     kept.push(next);
   }
   return kept.length > 0 ? kept : models;
+}
+
+/** 能力勾选状态（状态文件里的 imageModelIds / offModelIds 与显式标记）。 */
+export interface CapabilityPreferences {
+  readonly imageModelIds?: readonly string[];
+  readonly imageSelectionExplicit?: boolean;
+  readonly offModelIds?: readonly string[];
+}
+
+/**
+ * 生效的「图片」模型集合。
+ *
+ * 照 WorkBuddy：用户没亲手改过时，勾选 = 上游声明能收图（`supportsImageInput === true`），
+ * 其余一律不勾；一旦用户改过任何一个，名单完全以用户为准（「全部取消」也是一种决定）。
+ */
+export function effectiveImageModels(
+  models: readonly GatewayModel[],
+  prefs: CapabilityPreferences,
+): Set<string> {
+  const chosen = new Set(prefs.imageModelIds ?? []);
+  if (prefs.imageSelectionExplicit === true) return chosen;
+  for (const model of models) {
+    if (model.upstreamCapabilities?.supportsImageInput === true) chosen.add(model.id);
+  }
+  return chosen;
+}
+
+/**
+ * 生效的「可关闭思考」模型集合。
+ *
+ * 状态里有 `offModelIds` 就以它为准（显式空数组 = 用户全部取消）；没有则跟上游声明走：
+ * 只有 `supportsDisableReasoning === true` 的模型才默认提供「关」档。
+ */
+export function effectiveOffModels(
+  models: readonly GatewayModel[],
+  prefs: CapabilityPreferences,
+): Set<string> {
+  if (prefs.offModelIds !== undefined) return new Set(prefs.offModelIds);
+  const chosen = new Set<string>();
+  for (const model of models) {
+    if (model.upstreamCapabilities?.supportsDisableReasoning === true) chosen.add(model.id);
+  }
+  return chosen;
+}
+
+/**
+ * 把用户的能力勾选贴到目录上的**生效值**：`supportsImages` 与 `supportsDisableReasoning`。
+ *
+ * 原始声明留在 `upstreamCapabilities`，不随用户勾选变化；界面靠它显示「上游原本怎么声明」。
+ * 只改生效值，不改其它字段；空目录原样返回。
+ */
+export function withCapabilitySelections(
+  models: readonly GatewayModel[],
+  prefs: CapabilityPreferences,
+): readonly GatewayModel[] {
+  if (models.length === 0) return models;
+  const images = effectiveImageModels(models, prefs);
+  const offs = effectiveOffModels(models, prefs);
+  return models.map((model) => ({
+    ...model,
+    supportsImages: images.has(model.id),
+    supportsDisableReasoning: offs.has(model.id),
+  }));
 }
 
 /**
@@ -243,8 +331,10 @@ export function withModelGears(
       contextWindow: concrete.contextWindow,
       maxTokens: concrete.maxTokens,
       supportsImages: concrete.supportsImages,
-      // 档位已经把思考开关定死了，不再给 DSH 一个会互相打架的强度选择器。
+      // 档位已经把思考开关定死了，不再给 DSH 一个会互相打架的强度选择器；
+      // 图片能力照落地模型继承（auto 落到 deepseek，就能收图）。
       supportsReasoning: false,
+      ...(concrete.upstreamCapabilities === undefined ? {} : { upstreamCapabilities: concrete.upstreamCapabilities }),
     });
   }
   return gears.length === 0 ? display : [...gears, ...display];
@@ -391,11 +481,17 @@ export function createRuntime(options: RuntimeOptions): Runtime {
   const viewModels = (): ModelView[] => {
     const shown = new Set(advertisedCatalog().map((entry) => entry.id));
     const overrides = contextWindows();
+    const prefs = options.readState();
+    const images = effectiveImageModels(catalog, prefs);
+    const offs = effectiveOffModels(catalog, prefs);
     return catalog.map((entry) => {
       const override = overrides[entry.id];
       return {
         ...entry,
         enabled: shown.has(entry.id),
+        // 卡片勾选框看的是「生效集合」，不是模型自己声明的那个值。
+        imageSelected: images.has(entry.id),
+        offSelected: offs.has(entry.id),
         // 档位不是真模型：它的窗口跟着落地的那个具体模型走，界面不给它单独的数字框。
         ...(gearOf(entry.id) === undefined ? {} : { gear: true }),
         ...(override === undefined ? {} : { contextWindowOverride: override }),
@@ -403,6 +499,12 @@ export function createRuntime(options: RuntimeOptions): Runtime {
         ...(override === undefined
           ? {}
           : { contextWindowDefault: defaultContextWindows.get(entry.id) ?? entry.contextWindow }),
+        ...(entry.upstreamCapabilities?.supportsImageInput === undefined
+          ? {}
+          : { upstreamSupportsImageInput: entry.upstreamCapabilities.supportsImageInput }),
+        ...(entry.upstreamCapabilities?.supportsDisableReasoning === undefined
+          ? {}
+          : { upstreamSupportsDisableReasoning: entry.upstreamCapabilities.supportsDisableReasoning }),
       };
     });
   };
@@ -477,7 +579,11 @@ export function createRuntime(options: RuntimeOptions): Runtime {
     // 先并客户端清单（那里有精确窗口与思考档位），再贴用户覆盖 —— 顺序反过来用户改的
     // 窗口会被客户端读数当场改回去，界面看起来就是「改完没生效」。
     const upstream = withClientCatalog(catalogBase, catalogClientModels);
-    const adjusted = withContextOverrides(upstream, contextWindows());
+    // 用户的能力勾选（图片 / 可关闭思考）压在客户端声明之上，但保存在 catalogBase 之外的
+    // state 里；catalogBase 本身保持上游原样，重算时永远从同一份事实出发。
+    const prefs = options.readState();
+    const selected = withCapabilitySelections(upstream, prefs);
+    const adjusted = withContextOverrides(selected, contextWindows());
     // 默认窗口取自**未覆盖**的那份：界面要显示「果办原本给的是 1M」。
     defaultContextWindows.clear();
     for (const entry of withModelGears(upstream, upstream)) {
@@ -729,6 +835,40 @@ export function createRuntime(options: RuntimeOptions): Runtime {
           await options.saveState({ contextWindows: next });
           // 预算变了要重建目录并广播：DSH 的选择器与上下文预算都读这份目录。
           // 从上游读数重算即可，不必重新拉一次 /models（那要一次网络往返，还受限流）。
+          applyContextWindows();
+          return { ok: true, status: await statusOf() };
+        }
+
+        case 'set-model-capability': {
+          const modelId = textOf(body, 'modelId');
+          const capability = textOf(body, 'capability');
+          const selected = boolOf(body, 'selected');
+          if (modelId === undefined || selected === undefined || (capability !== 'image' && capability !== 'off')) {
+            return { ok: false, message: '缺少 modelId / capability（image | off）/ selected' };
+          }
+          if (!catalog.some((entry) => entry.id === modelId)) {
+            return { ok: false, message: '目录里没有这个模型，先刷新目录' };
+          }
+          if (gearOf(modelId) !== undefined) {
+            return { ok: false, message: '档位没有独立的图片 / 关闭思考设置：改它落到的那个具体模型', status: await statusOf() };
+          }
+          const known = new Set(catalog.map((entry) => entry.id));
+          const current = options.readState();
+          const effective = withClientCatalog(catalogBase, catalogClientModels);
+          if (capability === 'image') {
+            // 用户第一次勾选 = 把当前生效集合固化下来再改，之后完全以用户为准。
+            const next = effectiveImageModels(effective, current);
+            for (const id of [...next]) if (!known.has(id)) next.delete(id);
+            if (selected) next.add(modelId);
+            else next.delete(modelId);
+            await options.saveState({ imageModelIds: [...next], imageSelectionExplicit: true });
+          } else {
+            const next = effectiveOffModels(effective, current);
+            for (const id of [...next]) if (!known.has(id)) next.delete(id);
+            if (selected) next.add(modelId);
+            else next.delete(modelId);
+            await options.saveState({ offModelIds: [...next] });
+          }
           applyContextWindows();
           return { ok: true, status: await statusOf() };
         }

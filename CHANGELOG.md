@@ -1,5 +1,41 @@
 # 变更记录
 
+## 0.4.0 — 2026-12-17
+
+照 WorkBuddy 给模型行加上「图片」与「可关闭思考」两个能力复选框，默认值来自果办上游能力表。
+
+### 新增
+
+- 上游能力字段：`supportsImageInput`（能否收图）与 `supportsDisableReasoning`（是否允许关闭思考），
+  从客户端清单 `/api/maas-models` 读取；`parseStudioModels` 同样认这两个字段。
+- 内置快照按 OfficeAce 安装包 `packages/api/dist/chunk-ODGDJLND.js` 的 `kv` 表补齐：
+  `glm-5.3` 不可关思考、不收图；`glm-5.2` 可关思考、不收图；`deepseek-v4.1-flash-1017` /
+  `kimi-k3` / `glm-5.3-flash` 等能收图；`deepseek-v4.1-flash-1017` / `openpangu-2.1-pro` 可关思考。
+- **图片**：勾上 = adapter 的 model 给 `['text','image']`；没勾 = 请求里的图片块在发出去之前
+  降级成文字占位。用户没改过时跟上游声明走；改过之后存 `imageModelIds` + `imageSelectionExplicit`，
+  全部取消也算一种决定（不回退默认）。
+- **可关闭思考**：勾上 = DSH 思考档位菜单里出现「关」；没勾 = 不出「关」，请求侧收到 `off`
+  也不发 `thinking: disabled`（上游不认的模型会 400），而是落到最轻一档。存 `offModelIds`。
+- 新增动作 `set-model-capability`（白名单 + `features` 已登记），档位行拒绝单独设置。
+- 模型行改成两行卡（照 WorkBuddy）：上行「启用勾选 + 名字 + 图片 / 可关闭思考 + 上下文下拉」，
+  下行「id · 上下文 · 推理」。
+
+### 修复
+
+- `upstreamEfforts` 不再无条件给「关」档：上游声明 `supportsDisableReasoning: false` 的模型
+  （`glm-5.3`、`kimi-k3`、`glm-5.3-flash`）菜单里不再出现「关」。
+- 无法关闭思考的模型若模型没声明档位，默认档落到最轻一档而不是 off。
+- 上游声明空档位（`openpangu-2.1-pro`）的模型整块档位菜单不出现。
+
+### 测试
+
+- 新增 `test/capabilities.test.ts`（8 例）：解析 false 也是读数、上游声明盖掉网关按 id 猜测、
+  用户覆盖与显式标记、档位继承、快照能力值。
+- `test/protocol.test.ts` 新增 5 例：不可关模型的 off 请求降级、可关模型照常 disabled、
+  图片块保留与降级。
+- `scripts/smoke-apply.mjs` 增加端到端：默认生效值 → 勾选可关闭思考落盘 → 关闭图片带显式标记 →
+  档位行被拒。
+
 ## 0.3.4 — 2026-12-15
 
 思考档位菜单在**客户端没开**时退回通用四档，看起来就像「没做映射」。修掉了。

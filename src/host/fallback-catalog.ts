@@ -25,7 +25,10 @@ export interface FallbackClientModel {
   /** 这个模型声明的思考档位（上游原文）；客户端没开时靠它决定菜单给几行。 */
   readonly reasoningLevels?: readonly { readonly effort: string; readonly description?: string }[];
   readonly defaultReasoningLevel?: string;
+  /** 上游是否允许关闭思考（`supportsDisableReasoning`）。 */
+  readonly supportsDisableReasoning?: boolean;
   readonly supportsImage?: boolean;
+  readonly supportsImageInput?: boolean;
 }
 
 /** 把 `low/high/max` 这种速记展开成快照里的档位形状。 */
@@ -51,13 +54,15 @@ const GEAR_IDS = ['auto', 'fast', 'balanced', 'extreme'] as const;
  */
 export const FALLBACK_CLIENT_MODELS: readonly FallbackClientModel[] = Object.freeze([
   ...GEAR_IDS.map((id) => ({ id, enabled: true })),
-  { id: 'glm-5.3', displayName: 'GLM-5.3', enabled: true, contextLength: 1_000_000, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'low' },
-  { id: 'glm-5.2', displayName: 'GLM-5.2', enabled: true, contextLength: 196_608, reasoningLevels: levels('high', 'max'), defaultReasoningLevel: 'max' },
-  { id: 'glm-5.3-flash', displayName: 'GLM-5.3-Flash', enabled: true, contextLength: 1_000_000, supportsImage: true, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'low' },
-  { id: 'kimi-k3', displayName: 'Kimi-K3', enabled: true, contextLength: 1_000_000, supportsImage: true, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'low' },
-  { id: 'kimi-k3.1-pro-highspeed', displayName: 'Kimi-K3.1-Pro-Highspeed', enabled: true, contextLength: 1_000_000, supportsImage: true, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'low' },
-  { id: 'deepseek-v4.1-flash-1017', displayName: 'DeepSeek-V4.1-Flash-1017', enabled: true, contextLength: 1_000_000, supportsImage: true, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'high' },
-  { id: 'openpangu-2.1-pro', displayName: 'openPangu-2.1-Pro', enabled: true, contextLength: 512_000 },
+  { id: 'glm-5.3', displayName: 'GLM-5.3', enabled: true, contextLength: 1_000_000, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'low', supportsDisableReasoning: false, supportsImageInput: false },
+  { id: 'glm-5.2', displayName: 'GLM-5.2', enabled: true, contextLength: 196_608, reasoningLevels: levels('high', 'max'), defaultReasoningLevel: 'max', supportsDisableReasoning: true, supportsImageInput: false },
+  { id: 'glm-5.3-flash', displayName: 'GLM-5.3-Flash', enabled: true, contextLength: 1_000_000, supportsImage: true, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'low', supportsDisableReasoning: false, supportsImageInput: true },
+  { id: 'kimi-k3', displayName: 'Kimi-K3', enabled: true, contextLength: 1_000_000, supportsImage: true, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'low', supportsDisableReasoning: false, supportsImageInput: true },
+  { id: 'kimi-k3.1-pro-highspeed', displayName: 'Kimi-K3.1-Pro-Highspeed', enabled: true, contextLength: 1_000_000, supportsImage: true, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'low', supportsDisableReasoning: false, supportsImageInput: true },
+  { id: 'deepseek-v4.1-flash-1017', displayName: 'DeepSeek-V4.1-Flash-1017', enabled: true, contextLength: 1_000_000, supportsImage: true, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'high', supportsDisableReasoning: true, supportsImageInput: true },
+  { id: 'deepseek-v4.1-flash', displayName: 'DeepSeek-V4.1-Flash', enabled: true, contextLength: 1_000_000, supportsImage: true, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'high', supportsDisableReasoning: true, supportsImageInput: true },
+  { id: 'deepseek-v4-flash-0731', displayName: 'DeepSeek-V4-Flash-0731', enabled: true, contextLength: 1_000_000, reasoningLevels: levels('low', 'high', 'max'), defaultReasoningLevel: 'high', supportsDisableReasoning: true, supportsImageInput: false },
+  { id: 'openpangu-2.1-pro', displayName: 'openPangu-2.1-Pro', enabled: true, contextLength: 512_000, supportsDisableReasoning: true, supportsImageInput: false },
 ]);
 
 /** 消费倍率快照；键是模型 id（与倍率接口的 `modelName` 去掉尾部换行后一致）。 */

@@ -30,6 +30,10 @@ export interface StudioModel {
   readonly contextWindow?: number;
   /** 是否支持深度思考（果办 `isReasoning`）。 */
   readonly supportsReasoning: boolean;
+  /** 上游是否允许关闭思考（`supportsDisableReasoning`）；缺省 = 未声明。 */
+  readonly supportsDisableReasoning?: boolean;
+  /** 上游是否声明能收图（`supportsImageInput`）；缺省 = 未声明。 */
+  readonly supportsImageInput?: boolean;
 }
 
 /**
@@ -57,8 +61,12 @@ export interface ClientModel {
   readonly reasoningLevels?: readonly ReasoningLevel[];
   /** 客户端记的默认档位；缺省表示上游没声明。 */
   readonly defaultReasoningLevel?: string;
-  /** 客户端声明这个模型能收图。 */
+  /** 客户端声明这个模型能收图（上游 `supportsImageInput === true`）。 */
   readonly supportsImage?: boolean;
+  /** 上游明确声明这个模型能否收图（`false` 也是读数，不是缺省）。 */
+  readonly supportsImageInput?: boolean;
+  /** 上游声明是否允许「关闭思考」（`supportsDisableReasoning`）。 */
+  readonly supportsDisableReasoning?: boolean;
 }
 
 /** 上游一个思考档位：`effort` 是请求里真正发出去的值，`description` 是果办自己的说明。 */
@@ -124,6 +132,10 @@ export function parseStudioModels(body: unknown): ReadonlyMap<string, StudioMode
       ...(name === '' ? {} : { displayName: name }),
       ...(contextWindow === undefined ? {} : { contextWindow }),
       supportsReasoning: entry['isReasoning'] === true,
+      ...(typeof entry['supportsDisableReasoning'] === 'boolean'
+        ? { supportsDisableReasoning: entry['supportsDisableReasoning'] }
+        : {}),
+      ...(typeof entry['supportsImageInput'] === 'boolean' ? { supportsImageInput: entry['supportsImageInput'] } : {}),
     });
   }
   return result;
@@ -205,6 +217,10 @@ export function parseClientModels(body: unknown): readonly ClientModel[] {
       ...(levels === undefined ? {} : { reasoningLevels: levels }),
       ...(defaultLevel === '' ? {} : { defaultReasoningLevel: defaultLevel }),
       ...(entry['supportsImageInput'] === true ? { supportsImage: true } : {}),
+      ...(typeof entry['supportsImageInput'] === 'boolean' ? { supportsImageInput: entry['supportsImageInput'] } : {}),
+      ...(typeof entry['supportsDisableReasoning'] === 'boolean'
+        ? { supportsDisableReasoning: entry['supportsDisableReasoning'] }
+        : {}),
     });
   }
   return result;
